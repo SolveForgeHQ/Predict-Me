@@ -8,6 +8,7 @@ import { profileRouter } from './routes/profile';
 import { feedRouter } from './routes/feed';
 import { runSonicIndexer } from './indexer/sonic';
 import { runAvalancheIndexer } from './indexer/avalanche';
+import questsRoute from './routes/quests';
 
 interface EnvBindings {
   FRONTEND_ORIGIN?:           string;
@@ -95,6 +96,7 @@ app.route('/leaderboard', leaderboardRouter);
 app.route('/stats', statsRouter);
 app.route('/profile', profileRouter);
 app.route('/feed', feedRouter);
+app.route('/quests', questsRoute);
 
 // ── Cron handler — Cloudflare Scheduled Worker ───────────────
 // Triggered every minute via the schedule in wrangler.toml.

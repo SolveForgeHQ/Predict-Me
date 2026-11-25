@@ -113,3 +113,22 @@ export const chainEvents = sqliteTable('chain_events', {
 }, (t) => ({
   uniqLog: unique('chain_events_chain_tx_log_unique').on(t.chain, t.txHash, t.logIndex),
 }));
+
+/**
+ * quest_awards — one row per wallet × quest × period.
+ * period_key is 'once' for lifetime quests or an ISO week ID like '2026-W44' for weekly.
+ * The UNIQUE constraint makes INSERT OR IGNORE idempotent.
+ */
+export const questAwards = sqliteTable('quest_awards', {
+  id:         integer('id').primaryKey({ autoIncrement: true }),
+  wallet:     text('wallet').notNull(),
+  chain:      text('chain').notNull(),
+  questId:    text('quest_id').notNull(),
+  periodKey:  text('period_key').notNull(),   // 'once' | '2026-W44'
+  points:     integer('points').notNull(),
+  awardedAt:  integer('awarded_at').notNull(), // Unix seconds
+}, (t) => ({
+  uniqAward: unique('quest_awards_wallet_chain_quest_period_unique').on(
+    t.wallet, t.chain, t.questId, t.periodKey
+  ),
+}));
