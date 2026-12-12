@@ -10,18 +10,18 @@
  *         - Sonic: MetaMask first, other supported wallets listed.
  */
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useChain, CHAIN_METADATA, SELECTABLE_CHAINS, type SelectableChainId } from "@/context/ChainContext";
 import { useWallet } from "@/context/WalletContext";
 import {
   discoverProviders,
-  connectToWallet,
   WALLET_RDNS,
   type EIP6963AnnounceProviderEvent,
 } from "@/lib/eip6963";
+import { useConnect, type Connector } from "wagmi";
+import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { avalancheFuji } from "viem/chains";
-import { sonicTestnet } from "@predict-me/core";
-import { X, Loader2, ExternalLink, AlertCircle, ArrowLeft } from "lucide-react";
+import { X, Loader2, ExternalLink, AlertCircle, ArrowLeft, Wallet } from "lucide-react";
 
 // Minimal chain params for wallet_addEthereumChain
 const CHAIN_PARAMS: Record<string, { chainId: string; chainName: string; rpcUrls: string[]; nativeCurrency: { name: string; symbol: string; decimals: number } }> = {
@@ -39,11 +39,32 @@ const CHAIN_PARAMS: Record<string, { chainId: string; chainName: string; rpcUrls
   },
 };
 
-type Step = "choose-network" | "connecting" | "wallet-error" | "wallet-not-found";
+type Step = "choose-network" | "choose-wallet" | "connecting" | "wallet-error" | "wallet-not-found";
+
+function findWagmiConnector(connectors: readonly Connector[], rdns: string): Connector | undefined {
+  if (rdns === WALLET_RDNS.metamask) {
+    return (
+      connectors.find((c) => c.id === "io.metamask") ??
+      connectors.find((c) => c.id.toLowerCase() === "metamask") ??
+      connectors.find((c) => c.name.toLowerCase() === "metamask") ??
+      connectors.find((c) => c.id === "metaMaskSDK")
+    );
+  }
+  if (rdns === WALLET_RDNS.core) {
+    return (
+      connectors.find((c) => c.id === "app.core.extension") ??
+      connectors.find((c) => c.id.toLowerCase().includes("core")) ??
+      connectors.find((c) => c.name.toLowerCase().includes("core"))
+    );
+  }
+  return connectors.find((c) => c.id === rdns);
+}
 
 export default function ConnectModal({ onClose }: { onClose: () => void }) {
   const { setChain } = useChain();
   const { switchNetwork } = useWallet();
+  const { connectors, connectAsync } = useConnect();
+  const { openConnectModal } = useConnectModal();
   const [step, setStep] = useState<Step>("choose-network");
   const [selectedChain, setSelectedChain] = useState<SelectableChainId | null>(null);
   const [error, setError] = useState<string>("");
@@ -62,71 +83,31 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
 
-  const handleChooseNetwork = async (id: SelectableChainId) => {
-    // Step 1: set the chain
-    setChain(id);
-    setSelectedChain(id);
+  const connectWithRdns = async (id: SelectableChainId, targetRdns: string) => {
     setStep("connecting");
     setError("");
+    setConnectingWallet(targetRdns);
 
-    // Discover what's installed
-    const installed = await discoverProviders();
-    setProviders(installed);
-
-    // Determine wallet priority for this chain
-    let targetRdns: string | null = null;
-
-    if (id === "avalanche") {
-      // Core first, MetaMask fallback
-      const hasCore = installed.some((p) => p.info.rdns === WALLET_RDNS.core);
-      if (hasCore) {
-        targetRdns = WALLET_RDNS.core;
-      } else {
-        const hasMetaMask = installed.some((p) => p.info.rdns === WALLET_RDNS.metamask);
-        if (hasMetaMask) {
-          targetRdns = WALLET_RDNS.metamask;
-        } else {
-          // Neither installed
-          setStep("wallet-not-found");
-          return;
-        }
-      }
-    } else {
-      // Sonic: MetaMask first
-      const hasMetaMask = installed.some((p) => p.info.rdns === WALLET_RDNS.metamask);
-      if (hasMetaMask) {
-        targetRdns = WALLET_RDNS.metamask;
-      } else {
-        // Show not-found but list alternatives
+    try {
+      const connector = findWagmiConnector(connectors, targetRdns);
+      if (!connector) {
         setStep("wallet-not-found");
         return;
       }
-    }
 
-    if (!targetRdns) {
-      setStep("wallet-not-found");
-      return;
-    }
+      // Connect through Wagmi so useAccount() / WalletContext updates immediately.
+      await connectAsync({
+        connector,
+        chainId: id === "avalanche" ? avalancheFuji.id : undefined,
+      });
 
-    // Step 2: connect to the specific wallet via EIP-6963
-    setConnectingWallet(targetRdns);
-    try {
-      await connectToWallet(targetRdns);
-
-      // Connection succeeded — now switch the wallet to the chosen chain.
-      // wagmi will pick up the account via its event listeners.
-      // Give wagmi a tick to register the new account.
-      await new Promise((r) => setTimeout(r, 200));
-
-      // Try switching network. If the wallet doesn't know the chain,
-      // add it first via wallet_addEthereumChain, then switch.
+      // Ensure the wallet switches to the selected chain if needed.
       try {
         await switchNetwork();
-      } catch (switchErr) {
-        // wagmi's switchChainAsync handles add-chain internally in most cases.
-        // If it fails, try a raw wallet_addEthereumChain via the EIP-6963 provider.
+      } catch {
         try {
-          const announce = await import("@/lib/eip6963").then((m) => m.findProvider(targetRdns));
+          const announce = providers.find((p) => p.info.rdns === targetRdns)
+            ?? (await discoverProviders()).find((p) => p.info.rdns === targetRdns);
           if (announce) {
             const params = CHAIN_PARAMS[id];
             await announce.provider.request({
@@ -135,25 +116,34 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
             });
           }
         } catch (addErr) {
-          // If switch/add fails, the user is still connected — just on the wrong chain.
-          // The TopBar will show the "Switch to X" button. Don't block.
           console.warn("Network switch failed:", addErr);
         }
       }
 
-      // Success — close the modal
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const lower = msg.toLowerCase();
+      if (lower.includes("already connected")) {
+        try {
+          await switchNetwork();
+        } catch {
+          // ignore — TopBar shows Switch button if needed
+        }
+        onClose();
+        return;
+      }
       if (
-        msg.toLowerCase().includes("rejected") ||
-        msg.toLowerCase().includes("denied") ||
-        msg.toLowerCase().includes("cancelled") ||
-        msg.toLowerCase().includes("canceled") ||
-        msg.toLowerCase().includes("closed")
+        lower.includes("rejected") ||
+        lower.includes("denied") ||
+        lower.includes("cancelled") ||
+        lower.includes("canceled") ||
+        lower.includes("closed")
       ) {
         setError("Connection request was cancelled. You can try again or browse markets in read-only mode.");
-      } else if (msg.toLowerCase().includes("not installed")) {
+      } else if (lower.includes("failed to connect to metamask")) {
+        setError("MetaMask failed to connect. Unlock your MetaMask extension, refresh the page if needed, and try again.");
+      } else if (lower.includes("not installed") || lower.includes("provider not found")) {
         setStep("wallet-not-found");
         return;
       } else {
@@ -163,6 +153,49 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
     } finally {
       setConnectingWallet("");
     }
+  };
+
+  const handleChooseNetwork = async (id: SelectableChainId) => {
+    setChain(id);
+    setSelectedChain(id);
+    setError("");
+
+    const installed = await discoverProviders();
+    setProviders(installed);
+
+    const hasCore = installed.some((p) => p.info.rdns === WALLET_RDNS.core);
+    const hasMetaMask = installed.some((p) => p.info.rdns === WALLET_RDNS.metamask)
+      || Boolean(typeof window !== "undefined" && (window as { ethereum?: { isMetaMask?: boolean } }).ethereum?.isMetaMask);
+
+    if (id === "avalanche") {
+      // If both Core and MetaMask are available, let the user choose rather than
+      // silently preferring Core over MetaMask.
+      if (hasCore && hasMetaMask) {
+        setStep("choose-wallet");
+        return;
+      }
+      if (hasMetaMask) {
+        await connectWithRdns(id, WALLET_RDNS.metamask);
+        return;
+      }
+      if (hasCore) {
+        await connectWithRdns(id, WALLET_RDNS.core);
+        return;
+      }
+      // Fallback: if RainbowKit modal is available, show wallet chooser with More Wallets option.
+      if (openConnectModal) {
+        setStep("choose-wallet");
+        return;
+      }
+      setStep("wallet-not-found");
+      return;
+    }
+
+    if (hasMetaMask) {
+      await connectWithRdns(id, WALLET_RDNS.metamask);
+      return;
+    }
+    setStep("wallet-not-found");
   };
 
   const meta = selectedChain ? CHAIN_METADATA[selectedChain] : null;
@@ -196,6 +229,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
             )}
             <h2 className="text-base font-bold" style={{ color: "#F2F4F7" }}>
               {step === "choose-network" && "Choose network"}
+              {step === "choose-wallet" && "Choose wallet"}
               {step === "connecting" && `Connecting to ${meta?.shortName ?? ""}`}
               {step === "wallet-error" && "Connection failed"}
               {step === "wallet-not-found" && "Wallet not found"}
@@ -269,6 +303,63 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {/* ── Step 1.5: Choose wallet ── */}
+          {step === "choose-wallet" && selectedChain && (
+            <div className="flex flex-col gap-3">
+              <p className="text-xs mb-1" style={{ color: "#8B93A7" }}>
+                Select a wallet to connect on {meta?.name ?? "this network"}.
+              </p>
+              <button
+                onClick={() => connectWithRdns(selectedChain, WALLET_RDNS.metamask)}
+                className="w-full flex items-center gap-3 p-3.5 rounded-xl transition-all text-left"
+                style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+              >
+                <div
+                  className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: "rgba(255, 165, 0, 0.15)" }}
+                >
+                  <Wallet size={16} color="#FFA500" />
+                </div>
+                <div className="flex-1">
+                  <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>MetaMask</p>
+                  <p className="text-xs" style={{ color: "#8B93A7" }}>Browser extension</p>
+                </div>
+              </button>
+
+              {providers.some((p) => p.info.rdns === WALLET_RDNS.core) && (
+                <button
+                  onClick={() => connectWithRdns(selectedChain, WALLET_RDNS.core)}
+                  className="w-full flex items-center gap-3 p-3.5 rounded-xl transition-all text-left"
+                  style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+                >
+                  <div
+                    className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: "rgba(232, 65, 66, 0.15)" }}
+                  >
+                    <Wallet size={16} color="#E84142" />
+                  </div>
+                  <div className="flex-1">
+                    <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>Core Wallet</p>
+                    <p className="text-xs" style={{ color: "#8B93A7" }}>Avalanche browser wallet</p>
+                  </div>
+                </button>
+              )}
+
+              {openConnectModal && (
+                <button
+                  onClick={() => {
+                    onClose();
+                    openConnectModal();
+                  }}
+                  className="w-full py-2.5 rounded-xl text-xs font-semibold transition-all"
+                  style={{ backgroundColor: "transparent", border: "1px solid #1E2435", color: "#8B93A7" }}
+                >
+                  Other wallets (RainbowKit)
+                </button>
+              )}
             </div>
           )}
 
