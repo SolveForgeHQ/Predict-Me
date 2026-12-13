@@ -9,6 +9,7 @@ import {
   type ChainEventInput,
   type SeasonWindow,
 } from '../stats/leaderboard';
+import { BoundedTtlCache } from '../lib/cache';
 
 interface EnvBindings {
   DB?: D1Database;
@@ -31,15 +32,10 @@ export function isValidWalletAddress(chain: string, address: string): boolean {
   return false;
 }
 
-// ── In-memory 60s cache ──────────────────────────────────────
-interface CacheEntry<T> {
-  data: T;
-  expiresAt: number;
-}
-
+// ── Bounded 60s in-memory caches ─────────────────────────────
 const CACHE_TTL_MS = 60_000;
-const leaderboardCache = new Map<string, CacheEntry<any>>();
-const statsCache = new Map<string, CacheEntry<any>>();
+const leaderboardCache = new BoundedTtlCache<unknown>(100, CACHE_TTL_MS);
+const statsCache = new BoundedTtlCache<unknown>(500, CACHE_TTL_MS);
 
 export function clearLeaderboardCache() {
   leaderboardCache.clear();
@@ -139,10 +135,10 @@ leaderboardRouter.get('/', async (c) => {
   // Check 60-second in-memory cache
   const cacheKey = `${chain}:${resolvedSeason}:${minResolvedMarkets}:${limit}:${offset}`;
   const now = Date.now();
-  const cached = leaderboardCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
+  const cached = leaderboardCache.get(cacheKey, now);
+  if (cached !== undefined) {
     c.header('Cache-Control', 'public, max-age=60');
-    return c.json(cached.data);
+    return c.json(cached);
   }
 
   // Fetch chain events and compute leaderboard
@@ -175,7 +171,7 @@ leaderboardRouter.get('/', async (c) => {
   };
 
   // Cache response for 60 seconds
-  leaderboardCache.set(cacheKey, { data: responseBody, expiresAt: now + CACHE_TTL_MS });
+  leaderboardCache.set(cacheKey, responseBody, CACHE_TTL_MS, now);
   c.header('Cache-Control', 'public, max-age=60');
   return c.json(responseBody);
 });
@@ -241,10 +237,10 @@ statsRouter.get('/:wallet', async (c) => {
   const normalizedWallet = walletParam.toLowerCase();
   const cacheKey = `${chain}:${resolvedSeason}:${minResolvedMarkets}:${normalizedWallet}`;
   const now = Date.now();
-  const cached = statsCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
+  const cached = statsCache.get(cacheKey, now);
+  if (cached !== undefined) {
     c.header('Cache-Control', 'public, max-age=60');
-    return c.json(cached.data);
+    return c.json(cached);
   }
 
   // Fetch chain events and compute wallet stats
@@ -272,7 +268,7 @@ statsRouter.get('/:wallet', async (c) => {
   };
 
   // Cache response for 60 seconds
-  statsCache.set(cacheKey, { data: responseBody, expiresAt: now + CACHE_TTL_MS });
+  statsCache.set(cacheKey, responseBody, CACHE_TTL_MS, now);
   c.header('Cache-Control', 'public, max-age=60');
   return c.json(responseBody);
 });

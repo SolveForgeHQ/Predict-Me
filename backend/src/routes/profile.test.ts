@@ -31,13 +31,34 @@ function createMockDb(events: ChainEventInput[], markets: Record<string, unknown
     prepare: (sql: string) => ({
       bind: (...args: unknown[]) => ({
         all: async () => {
+          if (sql.includes('SELECT DISTINCT market_id') && sql.includes('chain_events')) {
+            const chain = args[0] as string;
+            const wallets = args.slice(1) as string[];
+            const seen = new Set<string>();
+            for (const e of events) {
+              if (e.chain === chain && e.wallet && wallets.includes(e.wallet)) {
+                seen.add(e.marketId);
+              }
+            }
+            return { results: [...seen].map((market_id) => ({ market_id })) };
+          }
           if (sql.includes('chain_events')) {
             const chain = args[0] as string;
-            return { results: events.filter((e) => e.chain === chain) };
+            const marketFilter = sql.includes('market_id IN') ? (args.slice(1) as string[]) : null;
+            return {
+              results: events.filter(
+                (e) => e.chain === chain && (!marketFilter || marketFilter.includes(e.marketId))
+              ),
+            };
           }
           if (sql.includes('market_cache')) {
             const chain = args[0] as string;
-            return { results: markets.filter((m: any) => m.chain === chain) };
+            const marketFilter = sql.includes('market_id IN') ? (args.slice(1) as string[]) : null;
+            return {
+              results: markets.filter(
+                (m: any) => m.chain === chain && (!marketFilter || marketFilter.includes(m.market_id))
+              ),
+            };
           }
           return { results: [] };
         },

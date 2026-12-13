@@ -21,18 +21,23 @@ import {
   insertAward,
   getNextWeeklyResetIso,
   getCurrentWeekId,
-  type QuestId,
   type QuestProgress,
 } from '../stats/quests';
+import { BoundedTtlCache } from '../lib/cache';
+import {
+  fetchWalletTouchedMarketIds,
+  fetchEventsForMarkets,
+  fetchMarketCacheByIds,
+} from '../lib/chainQueries';
 
 interface EnvBindings {
   DB?: D1Database;
 }
 
-// ── In-memory 15-second cache ───────────────────────────────────────────────
+// ── Bounded 15-second in-memory cache ───────────────────────────────────────
 
 const CACHE_TTL_MS = 15_000;
-const questCache = new Map<string, { data: unknown; expiresAt: number }>();
+const questCache = new BoundedTtlCache<unknown>(500, CACHE_TTL_MS);
 
 export function clearQuestCache(): void {
   questCache.clear();
@@ -40,60 +45,40 @@ export function clearQuestCache(): void {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-async function fetchChainEventsForWallet(
+async function fetchWalletScopedData(
   db: D1Database,
-  chain: string
-): Promise<ChainEventInput[]> {
+  chain: string,
+  walletParam: string,
+): Promise<{
+  events: ChainEventInput[];
+  marketMeta: Map<string, { outcomeCount: number; createdTime: number | null; question: string }>;
+}> {
+  const marketMeta = new Map<string, { outcomeCount: number; createdTime: number | null; question: string }>();
   try {
-    const result = await db
-      .prepare(
-        `SELECT chain, tx_hash as txHash, log_index as logIndex, block_number as blockNumber,
-                block_time as blockTime, event_name as eventName, market_id as marketId,
-                wallet, outcome_index as outcomeIndex, amount
-         FROM chain_events
-         WHERE chain = ?
-         ORDER BY block_number ASC, log_index ASC`
-      )
-      .bind(chain)
-      .all<ChainEventInput>();
-    return result.results ?? [];
-  } catch (err) {
-    console.error(`[quests] Failed to fetch chain_events for ${chain}:`, err);
-    return [];
-  }
-}
+    const marketIds = await fetchWalletTouchedMarketIds(db, chain, walletParam);
+    if (marketIds.length === 0) {
+      return { events: [], marketMeta };
+    }
 
-interface MarketMetaRow {
-  market_id: string;
-  outcomes: string;
-  end_time: number;
-}
+    const [events, marketRows] = await Promise.all([
+      fetchEventsForMarkets(db, chain, marketIds),
+      fetchMarketCacheByIds(db, chain, marketIds),
+    ]);
 
-async function fetchMarketMeta(
-  db: D1Database,
-  chain: string
-): Promise<Map<string, { outcomeCount: number; createdTime: number | null; question: string }>> {
-  const map = new Map<string, { outcomeCount: number; createdTime: number | null; question: string }>();
-  try {
-    // market_cache doesn't store creation time — that comes from the MarketCreated chain event.
-    // We load question + outcome count from market_cache, then supplement creation time from
-    // chain_events (MarketCreated rows) below.
-    const result = await db
-      .prepare(`SELECT market_id, outcomes, end_time FROM market_cache WHERE chain = ?`)
-      .bind(chain)
-      .all<MarketMetaRow>();
-    for (const row of result.results ?? []) {
+    for (const row of marketRows) {
       let outcomeCount = 2;
       try {
         const arr = JSON.parse(row.outcomes);
         if (Array.isArray(arr)) outcomeCount = arr.length;
       } catch { /* keep default */ }
-      map.set(row.market_id, { outcomeCount, createdTime: null, question: `Market #${row.market_id}` });
+      marketMeta.set(row.market_id, { outcomeCount, createdTime: null, question: `Market #${row.market_id}` });
     }
+
+    return { events, marketMeta };
   } catch (err) {
-    console.error(`[quests] Failed to fetch market_cache for ${chain}:`, err);
+    console.error(`[quests] Failed to fetch scoped data for ${chain}:`, err);
+    return { events: [], marketMeta };
   }
-  return map;
 }
 
 /** Populates createdTime on each market meta entry from MarketCreated chain events. */
@@ -161,10 +146,10 @@ questsRouter.get('/:wallet', async (c) => {
   // ── 3. Cache check ───────────────────────────────────────────────────────────
   const cacheKey = `${chain}:${normalizedWallet}`;
   const now = Date.now();
-  const cached = questCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
+  const cached = questCache.get(cacheKey, now);
+  if (cached !== undefined) {
     c.header('Cache-Control', 'public, max-age=15');
-    return c.json(cached.data);
+    return c.json(cached);
   }
 
   if (!c.env?.DB) {
@@ -174,10 +159,9 @@ questsRouter.get('/:wallet', async (c) => {
   const db = c.env.DB;
   const nowSec = Math.floor(now / 1000);
 
-  // ── 4. Fetch data in parallel ────────────────────────────────────────────────
-  const [events, marketMeta, existingAwards] = await Promise.all([
-    fetchChainEventsForWallet(db, chain),
-    fetchMarketMeta(db, chain),
+  // ── 4. Fetch wallet-scoped data in parallel ──────────────────────────────────
+  const [{ events, marketMeta }, existingAwards] = await Promise.all([
+    fetchWalletScopedData(db, chain, walletParam),
     fetchWalletAwards(db, normalizedWallet, chain),
   ]);
 
@@ -259,7 +243,7 @@ questsRouter.get('/:wallet', async (c) => {
     next_weekly_reset: nextReset,
   };
 
-  questCache.set(cacheKey, { data: responseBody, expiresAt: now + CACHE_TTL_MS });
+  questCache.set(cacheKey, responseBody, CACHE_TTL_MS, now);
   c.header('Cache-Control', 'public, max-age=15');
   return c.json(responseBody);
 });

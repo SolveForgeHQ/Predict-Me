@@ -1,5 +1,8 @@
 # Copy this file to .dev.vars and fill in real values for local development.
 # .dev.vars is gitignored — never commit secrets.
 
-# Required: shared JWT secret for local auth
-JWT_SECRET=dev-secret-change-me-in-production
+# Enables local-only routes (/__scheduled, /debug/events) during development
+ENVIRONMENT=development
+
+# Required: shared JWT secret for local auth (minimum 32 characters)
+JWT_SECRET=dev-secret-change-me-at-least-32-chars

@@ -61,10 +61,22 @@ class MockD1 {
   }
 
   private runSelect(sql: string, args: unknown[]): Record<string, unknown>[] {
+    if (sql.includes('SELECT DISTINCT market_id') && sql.includes('FROM chain_events')) {
+      const chain = args[0] as string;
+      const wallets = args.slice(1) as string[];
+      const seen = new Set<string>();
+      for (const e of this.events) {
+        if (e.chain === chain && e.wallet && wallets.includes(e.wallet)) {
+          seen.add(e.market_id);
+        }
+      }
+      return [...seen].map((market_id) => ({ market_id }));
+    }
     if (sql.includes('FROM chain_events')) {
       const chain = args[0] as string;
+      const marketFilter = sql.includes('market_id IN') ? (args.slice(1) as string[]) : null;
       return this.events
-        .filter((e) => e.chain === chain)
+        .filter((e) => e.chain === chain && (!marketFilter || marketFilter.includes(e.market_id)))
         .sort((a, b) => a.block_number - b.block_number || a.log_index - b.log_index)
         .map((e) => ({
           chain: e.chain, txHash: e.tx_hash, logIndex: e.log_index,
@@ -75,8 +87,9 @@ class MockD1 {
     }
     if (sql.includes('FROM market_cache')) {
       const chain = args[0] as string;
+      const marketFilter = sql.includes('market_id IN') ? (args.slice(1) as string[]) : null;
       return this.markets
-        .filter((m) => m.chain === chain)
+        .filter((m) => m.chain === chain && (!marketFilter || marketFilter.includes(m.market_id)))
         .map((m) => ({ ...m }));
     }
     if (sql.includes('FROM quest_awards')) {

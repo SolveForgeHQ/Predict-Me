@@ -21,6 +21,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, sql } from 'drizzle-orm';
 import { users } from '../db/schema';
 import { requireAuth } from '../middleware/auth';
+import { validateAvatarUrl } from '../lib/security';
 
 interface EnvBindings {
   DB?: D1Database;
@@ -108,13 +109,11 @@ usersRoute.put('/me', async (c) => {
     if (typeof body.avatar !== 'string') {
       return c.json({ error: 'avatar must be a string URL or null.' }, 400);
     }
-    if (!body.avatar.startsWith('https://')) {
-      return c.json({ error: 'avatar must be an https:// URL.' }, 400);
+    const check = validateAvatarUrl(body.avatar);
+    if (!check.ok) {
+      return c.json({ error: check.error }, 400);
     }
-    if (body.avatar.length > 512) {
-      return c.json({ error: 'avatar URL is too long (max 512 chars).' }, 400);
-    }
-    newAvatar = body.avatar;
+    newAvatar = check.url;
   } else if (body.avatar === null) {
     newAvatar = null;
   }

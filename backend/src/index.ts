@@ -9,8 +9,10 @@ import { feedRouter } from './routes/feed';
 import { runSonicIndexer } from './indexer/sonic';
 import { runAvalancheIndexer } from './indexer/avalanche';
 import questsRoute from './routes/quests';
+import { SlidingWindowRateLimiter } from './lib/cache';
 
 interface EnvBindings {
+  ENVIRONMENT?:               string;
   FRONTEND_ORIGIN?:           string;
   JWT_SECRET:                 string;
   DB?:                        D1Database;
@@ -40,44 +42,68 @@ app.use('*', cors({
   credentials: true,
 }));
 
-// ── Rate limiting on auth ────────────────────────────────────
-// Simple in-memory sliding window: max 10 login attempts per IP per minute.
-// Resets on Worker restart (stateless, no KV required).
-const loginAttempts = new Map<string, { count: number; windowStart: number }>();
-const LOGIN_LIMIT = 10;
+// ── Rate limiting ────────────────────────────────────────────
+// Bounded sliding-window rate limiters per IP.
+// Stricter limit on POST /auth/login (5 req/min); general limit on public routes (120 req/min).
+const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW_MS = 60_000;
+const PUBLIC_LIMIT = 120;
+const PUBLIC_WINDOW_MS = 60_000;
+
+const loginAttempts = new SlidingWindowRateLimiter(LOGIN_LIMIT, LOGIN_WINDOW_MS, 2000);
+const publicRequests = new SlidingWindowRateLimiter(PUBLIC_LIMIT, PUBLIC_WINDOW_MS, 5000);
+
+export function clearRateLimiters(): void {
+  loginAttempts.clear();
+  publicRequests.clear();
+}
+
+function getClientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  return (
+    c.req.header('cf-connecting-ip') ??
+    c.req.header('x-forwarded-for')?.split(',')[0].trim() ??
+    'unknown'
+  );
+}
 
 app.use('/auth/login', async (c, next) => {
   if (c.req.method !== 'POST') return next();
 
-  const ip =
-    c.req.header('cf-connecting-ip') ??
-    c.req.header('x-forwarded-for')?.split(',')[0].trim() ??
-    'unknown';
-
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-
-  if (entry && now - entry.windowStart < LOGIN_WINDOW_MS) {
-    entry.count++;
-    if (entry.count > LOGIN_LIMIT) {
-      return c.json(
-        { error: 'Too many login attempts. Please wait a minute and try again.' },
-        429,
-      );
-    }
-  } else {
-    loginAttempts.set(ip, { count: 1, windowStart: now });
+  const decision = loginAttempts.check(getClientIp(c));
+  if (!decision.allowed) {
+    c.header('Retry-After', String(decision.retryAfterSec));
+    return c.json(
+      { error: 'Too many login attempts. Please wait a minute and try again.' },
+      429,
+    );
   }
 
   return next();
 });
 
+for (const prefix of ['/markets/*', '/leaderboard/*', '/stats/*', '/profile/*', '/feed/*', '/quests/*']) {
+  app.use(prefix, async (c, next) => {
+    if (c.req.method === 'OPTIONS') return next();
+    const decision = publicRequests.check(getClientIp(c));
+    if (!decision.allowed) {
+      c.header('Retry-After', String(decision.retryAfterSec));
+      return c.json(
+        { error: 'Rate limit exceeded. Please slow down and try again shortly.' },
+        429,
+      );
+    }
+    return next();
+  });
+}
+
 // ── Health ───────────────────────────────────────────────────
 app.get('/health', (c) => c.text('OK'));
 
-// ── Debug: event counts (dev only) ───────────────────────────
+// ── Debug: event counts (development only) ───────────────────
 app.get('/debug/events', async (c) => {
+  if (c.env?.ENVIRONMENT !== 'development') {
+    return c.json({ error: 'Not found' }, 404);
+  }
   if (!c.env?.DB) return c.json({ error: 'no DB' }, 500);
   const rows = await (c.env.DB as D1Database)
     .prepare('SELECT event_name, COUNT(*) as count FROM chain_events GROUP BY event_name ORDER BY count DESC')
@@ -146,9 +172,14 @@ const scheduled: ExportedHandlerScheduledHandler<EnvBindings> = async (_event, e
 };
 
 app.get('/__scheduled', async (c) => {
+  if (c.env?.ENVIRONMENT !== 'development') {
+    return c.json({ error: 'Not found' }, 404);
+  }
   await scheduled({ cron: c.req.query('cron') ?? '* * * * *' } as any, c.env, {} as any);
   return c.text('Ran scheduled event');
 });
+
+export { app };
 
 export default {
   fetch: app.fetch,

@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { sign, verify } from 'hono/jwt';
 import { Keypair } from '@stellar/stellar-sdk';
+import { getJwtSecret } from '../lib/security';
 /**
  * Expected shape of the message the client signs.
  *
@@ -22,6 +23,11 @@ const MAX_MESSAGE_AGE_MS = 5 * 60 * 1000; // 5 minutes
 const SESSION_MAX_AGE_S  = 60 * 60 * 24;  // 24 hours
 
 auth.post('/login', async (c) => {
+  const secret = getJwtSecret(c.env);
+  if (!secret) {
+    return c.json({ error: 'Server configuration error.' }, 500);
+  }
+
   // ── 1. Parse & validate request body ──────────────────────────
   let body: { address?: unknown; message?: unknown; signedMessage?: unknown };
   try {
@@ -96,8 +102,6 @@ auth.post('/login', async (c) => {
     return c.json({ error: 'Signature verification failed.' }, 401);
   }
 
-  const secret = c.env?.JWT_SECRET ?? 'dev-secret-change-me';
-
   // ── 6. Compute jti early — used for both idempotency check and JWT ──
   const jtiInput   = new TextEncoder().encode(`${address}:${signedMessage}:${payload.timestamp}`);
   const jtiHashBuf = await crypto.subtle.digest('SHA-256', jtiInput);
@@ -160,15 +164,16 @@ auth.post('/login', async (c) => {
     secret,
   );
 
-  // ── 9. Set as HttpOnly cookie ────────────────────────────────
-  const isProd = !(secret === 'dev-secret-change-me');
+  // ── 9. Set as HttpOnly, Secure, SameSite=None cookie ─────────
+  // SameSite=None + Secure is required so the browser includes the HttpOnly
+  // session cookie on cross-origin requests from Netlify to workers.dev.
   const cookieFlags = [
     `session=${token}`,
     'HttpOnly',
+    'Secure',
     'Path=/',
-    'SameSite=Strict',
+    'SameSite=None',
     `Max-Age=${SESSION_MAX_AGE_S}`,
-    ...(isProd ? ['Secure'] : []),
   ].join('; ');
 
   c.header('Set-Cookie', cookieFlags);
@@ -179,34 +184,66 @@ auth.post('/login', async (c) => {
 // Use this from the frontend to check if the user is still logged in
 // without exposing the token itself.
 auth.get('/me', async (c) => {
+  const secret = getJwtSecret(c.env);
+  if (!secret) {
+    return c.json({ error: 'Server configuration error.' }, 500);
+  }
+
+  const db = c.env?.DB as D1Database | undefined;
+  if (!db) {
+    console.error('[auth] D1 binding missing in GET /auth/me');
+    return c.json({ error: 'Server configuration error.' }, 500);
+  }
+
   const cookie = c.req.header('cookie') ?? '';
   const match  = cookie.match(/(?:^|;\s*)session=([^;]+)/);
   if (!match) return c.json({ error: 'Not authenticated.' }, 401);
 
-  const secret = c.env?.JWT_SECRET ?? 'dev-secret-change-me';
   try {
-    const decoded = await verify(match[1], secret, 'HS256') as { sub?: string };
-    return c.json({ address: decoded.sub ?? null });
+    const decoded = await verify(match[1], secret, 'HS256') as { sub?: string; jti?: string };
+    if (!decoded.sub || !decoded.jti) {
+      return c.json({ error: 'Session expired or invalid.' }, 401);
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const session = await db
+      .prepare('SELECT wallet_address, expires_at FROM sessions WHERE jti = ?')
+      .bind(decoded.jti)
+      .first<{ wallet_address: string; expires_at: number }>();
+
+    if (!session || session.expires_at <= nowSec || session.wallet_address !== decoded.sub) {
+      return c.json({ error: 'Session expired or invalid.' }, 401);
+    }
+
+    return c.json({ address: decoded.sub });
   } catch {
     return c.json({ error: 'Session expired or invalid.' }, 401);
   }
 });
 
 auth.post('/logout', async (c) => {
-  // Verify the session before clearing it — prevents CSRF-triggered logouts
-  // from sessions the caller doesn't own. If there's no valid cookie, still
-  // clear it (idempotent) but don't error.
+  const secret = getJwtSecret(c.env);
+  if (!secret) {
+    return c.json({ error: 'Server configuration error.' }, 500);
+  }
+
+  // Delete the server-side session row (jti) in D1 if present and valid.
   const cookieHeader = c.req.header('cookie') ?? '';
   const match = cookieHeader.match(/(?:^|;\s*)session=([^;]+)/);
   if (match) {
-    const secret = c.env?.JWT_SECRET ?? 'dev-secret-change-me';
     try {
-      await (await import('hono/jwt')).verify(match[1], secret, 'HS256');
+      const decoded = await verify(match[1], secret, 'HS256') as { jti?: string };
+      if (decoded?.jti && c.env?.DB) {
+        await (c.env.DB as D1Database)
+          .prepare('DELETE FROM sessions WHERE jti = ?')
+          .bind(decoded.jti)
+          .run();
+      }
     } catch {
       // Expired or invalid — still clear the cookie.
     }
   }
-  c.header('Set-Cookie', 'session=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0');
+  c.header('Set-Cookie', 'session=; HttpOnly; Secure; Path=/; SameSite=None; Max-Age=0');
   return c.json({ ok: true });
 });
 

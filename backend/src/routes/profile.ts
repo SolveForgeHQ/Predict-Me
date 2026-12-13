@@ -26,41 +26,26 @@ import {
   type ChainEventInput,
 } from '../stats/leaderboard';
 import { isSupportedChain, isValidWalletAddress } from './leaderboard';
+import { BoundedTtlCache } from '../lib/cache';
+import {
+  fetchWalletTouchedMarketIds,
+  fetchEventsForMarkets,
+  fetchMarketCacheByIds,
+} from '../lib/chainQueries';
 
 interface EnvBindings {
   DB?: D1Database;
 }
 
-// ── In-memory 60-second cache ────────────────────────────────────────────────
-const profileCache = new Map<string, { data: unknown; expiresAt: number }>();
+// ── Bounded 60-second in-memory cache ────────────────────────────────────────
 const CACHE_TTL_MS = 60_000;
+const profileCache = new BoundedTtlCache<unknown>(500, CACHE_TTL_MS);
 
 export function clearProfileCache() {
   profileCache.clear();
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-async function fetchChainEvents(db: D1Database | undefined, chain: string): Promise<ChainEventInput[]> {
-  if (!db) return [];
-  try {
-    const result = await db
-      .prepare(
-        `SELECT chain, tx_hash as txHash, log_index as logIndex, block_number as blockNumber,
-                block_time as blockTime, event_name as eventName, market_id as marketId,
-                wallet, outcome_index as outcomeIndex, amount
-         FROM chain_events
-         WHERE chain = ?
-         ORDER BY block_number ASC, log_index ASC`
-      )
-      .bind(chain)
-      .all<ChainEventInput>();
-    return result.results ?? [];
-  } catch (err) {
-    console.error(`[profile] Failed to fetch chain_events for ${chain}:`, err);
-    return [];
-  }
-}
 
 interface MarketMeta {
   question: string;
@@ -69,36 +54,43 @@ interface MarketMeta {
   resolvedOutcomeIndex: number | null;
 }
 
-async function fetchMarketMeta(db: D1Database | undefined, chain: string): Promise<Map<string, MarketMeta>> {
-  if (!db) return new Map();
-  try {
-    const result = await db
-      .prepare(
-        `SELECT market_id, question, outcomes, status, resolved_outcome_index
-         FROM market_cache
-         WHERE chain = ?`
-      )
-      .bind(chain)
-      .all<{ market_id: string; question: string; outcomes: string; status: string; resolved_outcome_index: number | null }>();
+async function fetchWalletScopedProfileData(
+  db: D1Database | undefined,
+  chain: string,
+  walletParam: string,
+): Promise<{ events: ChainEventInput[]; marketMeta: Map<string, MarketMeta> }> {
+  const marketMeta = new Map<string, MarketMeta>();
+  if (!db) return { events: [], marketMeta };
 
-    const map = new Map<string, MarketMeta>();
-    for (const row of result.results ?? []) {
+  try {
+    const marketIds = await fetchWalletTouchedMarketIds(db, chain, walletParam);
+    if (marketIds.length === 0) {
+      return { events: [], marketMeta };
+    }
+
+    const [events, marketRows] = await Promise.all([
+      fetchEventsForMarkets(db, chain, marketIds),
+      fetchMarketCacheByIds(db, chain, marketIds),
+    ]);
+
+    for (const row of marketRows) {
       let outcomes: string[] = ['YES', 'NO'];
       try {
         const parsed = JSON.parse(row.outcomes);
         if (Array.isArray(parsed)) outcomes = parsed.map(String);
       } catch { /* keep default */ }
-      map.set(row.market_id, {
+      marketMeta.set(row.market_id, {
         question: row.question,
         outcomes,
         status: row.status,
         resolvedOutcomeIndex: row.resolved_outcome_index ?? null,
       });
     }
-    return map;
+
+    return { events, marketMeta };
   } catch (err) {
-    console.error(`[profile] Failed to fetch market_cache for ${chain}:`, err);
-    return new Map();
+    console.error(`[profile] Failed to fetch scoped profile data for ${chain}:`, err);
+    return { events: [], marketMeta };
   }
 }
 
@@ -151,17 +143,14 @@ profileRouter.get('/:wallet', async (c) => {
   // ── 4. Cache check ─────────────────────────────────────────────────────────
   const cacheKey = `${chain}:${normalizedWallet}:${limit}:${offset}`;
   const now = Date.now();
-  const cached = profileCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
+  const cached = profileCache.get(cacheKey, now);
+  if (cached !== undefined) {
     c.header('Cache-Control', 'public, max-age=60');
-    return c.json(cached.data);
+    return c.json(cached);
   }
 
-  // ── 5. Fetch data ──────────────────────────────────────────────────────────
-  const [events, marketMeta] = await Promise.all([
-    fetchChainEvents(c.env?.DB, chain),
-    fetchMarketMeta(c.env?.DB, chain),
-  ]);
+  // ── 5. Fetch wallet-scoped data ────────────────────────────────────────────
+  const { events, marketMeta } = await fetchWalletScopedProfileData(c.env?.DB, chain, walletParam);
 
   const tokenDecimals = CHAIN_TOKEN_DECIMALS[chain] ?? 18;
 
@@ -402,7 +391,7 @@ profileRouter.get('/:wallet', async (c) => {
   };
 
   // Cache for 60 seconds
-  profileCache.set(cacheKey, { data: responseBody, expiresAt: now + CACHE_TTL_MS });
+  profileCache.set(cacheKey, responseBody, CACHE_TTL_MS, now);
   c.header('Cache-Control', 'public, max-age=60');
   return c.json(responseBody);
 });

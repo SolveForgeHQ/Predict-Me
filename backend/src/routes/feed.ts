@@ -22,6 +22,7 @@
 import { Hono } from 'hono';
 import { CHAIN_TOKEN_DECIMALS } from '../stats/leaderboard';
 import { isSupportedChain } from './leaderboard';
+import { BoundedTtlCache } from '../lib/cache';
 
 interface EnvBindings {
   DB?: D1Database;
@@ -75,10 +76,10 @@ interface MarketRow {
   outcomes:   string;
 }
 
-// ── Cache ────────────────────────────────────────────────────────────────────
+// ── Bounded Cache ────────────────────────────────────────────────────────────
 
-const feedCache = new Map<string, { data: unknown; expiresAt: number }>();
 const FEED_CACHE_TTL_MS = 10_000; // 10 seconds
+const feedCache = new BoundedTtlCache<unknown>(200, FEED_CACHE_TTL_MS);
 
 export function clearFeedCache() {
   feedCache.clear();
@@ -158,10 +159,10 @@ feedRouter.get('/', async (c) => {
   // ── Cache ──────────────────────────────────────────────────────────────────
   const cacheKey = `${chain}:${limit}:${cursorParam ?? ''}:${marketIdParam ?? ''}`;
   const now = Date.now();
-  const cached = feedCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
+  const cached = feedCache.get(cacheKey, now);
+  if (cached !== undefined) {
     c.header('Cache-Control', 'public, max-age=10');
-    return c.json(cached.data);
+    return c.json(cached);
   }
 
   if (!c.env?.DB) {
@@ -280,7 +281,7 @@ feedRouter.get('/', async (c) => {
     has_more:    hasMore,
   };
 
-  feedCache.set(cacheKey, { data: responseBody, expiresAt: now + FEED_CACHE_TTL_MS });
+  feedCache.set(cacheKey, responseBody, FEED_CACHE_TTL_MS, now);
   c.header('Cache-Control', 'public, max-age=10');
   return c.json(responseBody);
 });
