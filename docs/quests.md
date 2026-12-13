@@ -1,8 +1,8 @@
 # Quests System
 
-Quests reward wallets for meaningful on-chain activity. Progress is derived
-entirely from `chain_events` and `market_cache` — no contract changes are
-needed.
+Quests reward wallets with non-monetary status points for verified on-chain activity. Progress is derived entirely from `chain_events` and `market_cache` — no contract changes are needed.
+
+> **Disclaimer:** Points have no cash value and are for status only. `Spin the Wheel` (alongside `Daily Spin`, `High Volume Trader`, and `Top 10 Finish`) is still in progress and shown as coming soon in the UI.
 
 ---
 
@@ -10,13 +10,13 @@ needed.
 
 ### `GET /quests?chain=<chain>`
 
-Returns all quest definitions (no wallet needed, no DB query).
+Returns all 7 live quest definitions (no wallet needed, no DB query).
 
 **Query params**
 
 | Param | Required | Values |
 |---|---|---|
-| `chain` | yes | `avalanche` \| `sonic` \| `stellar` |
+| `chain` | optional | `avalanche` \| `sonic` |
 
 **Response**
 
@@ -39,18 +39,16 @@ Returns all quest definitions (no wallet needed, no DB query).
 
 ### `GET /quests/:wallet?chain=<chain>`
 
-Evaluates the wallet's current quest progress, idempotently persists any
-newly completed awards, and returns the full report.
+Evaluates the wallet's current quest progress, idempotently persists any newly completed awards, and returns the full report.
 
 **Query params**
 
 | Param | Required | Values |
 |---|---|---|
-| `chain` | yes | `avalanche` \| `sonic` \| `stellar` |
+| `chain` | yes | `avalanche` \| `sonic` |
 
 **Validation**
-- EVM chains (`avalanche`, `sonic`): wallet must match `/^0x[a-fA-F0-9]{40}$/`
-- Stellar: wallet must match `/^G[A-Z0-9]{55}$/`
+- EVM wallets must match `/^0x[a-fA-F0-9]{40}$/`
 - Unknown chain → `400`
 - Invalid address format → `400`
 
@@ -61,7 +59,7 @@ newly completed awards, and returns the full report.
   "wallet": "0xabc...123",
   "chain": "avalanche",
   "total_points": 300,
-  "next_weekly_reset": "2026-12-07T00:00:00.000Z",
+  "next_weekly_reset": "2026-12-14T00:00:00.000Z",
   "quests": [
     {
       "quest_id": "first_prediction",
@@ -85,20 +83,19 @@ newly completed awards, and returns the full report.
       "target": 5,
       "completed": false,
       "awarded_now": false,
-      "next_reset": "2026-12-07T00:00:00.000Z"
+      "next_reset": "2026-12-14T00:00:00.000Z"
     }
   ]
 }
 ```
 
-**Caching**: 15 seconds per `(wallet, chain)` in-memory.
+**Caching:** 15 seconds per `(wallet, chain)` in a bounded in-memory LRU cache (`maxSize = 500`).
 
 ---
 
 ## Quest Definitions
 
-All quest definitions live in `src/stats/quests.ts` as a typed config array.
-They are never stored in the database.
+All quest definitions live in [`backend/src/stats/quests.ts`](../backend/src/stats/quests.ts) as a typed config array (`QUEST_DEFINITIONS`), never in the database.
 
 | Quest ID | Title | Points | Period | Rule |
 |---|---|---|---|---|
@@ -116,8 +113,7 @@ They are never stored in the database.
 
 ### Qualifying stake (dust filter)
 
-A `SharesBought` event only counts toward any quest if its `amount` is **at or
-above** the minimum qualifying stake for that chain:
+A `SharesBought` event only counts toward any quest if its `amount` is **at or above** `MIN_QUEST_STAKE` for that chain:
 
 | Chain | Min stake | Token |
 |---|---|---|
@@ -128,7 +124,7 @@ Amounts are always `bigint` — never floats.
 
 ### Win rule (`three_profitable`)
 
-Identical to the leaderboard stats module:
+Identical to [`leaderboard.md`](leaderboard.md):
 
 ```
 entitled_payout = (wallet_winning_stake × total_pool) / winning_outcome_pool   [BigInt]
@@ -136,97 +132,32 @@ net_profit      = entitled_payout − wallet_total_stake
 isWin           = entitled_payout > wallet_total_stake
 ```
 
-- Winning is determined from the `MarketResolved` event's `outcomeIndex`.
 - Unclaimed winners count the same as claimed winners.
-- Backing all sides with equal amounts → payout = stake → `isWin = false`.
-- **Cancelled markets never count**, even if the wallet had a bet in them.
+- Backing all sides with equal amounts yields `isWin = false`.
+- **Cancelled markets never count.**
 
 ### Weekly quest (`weekly_player`)
 
-- A "week" is an **ISO 8601 UTC week** starting Monday 00:00:00 UTC.
-- Week ID format: `YYYY-Www` (e.g. `2026-W48`).
-- Each wallet's `weekly_player` award is stored with `period_key = <weekId>`.
-- A new award can be earned every week. The prior week's award is never
-  revoked.
-- `next_reset` in the response is the ISO timestamp of the next Monday
-  00:00:00 UTC.
-
-### Once quests
-
-Stored with `period_key = 'once'`. The `UNIQUE(wallet, chain, quest_id,
-period_key)` constraint ensures they can only ever be awarded once regardless
-of how many times the endpoint is called.
+- Uses ISO 8601 UTC weeks (`YYYY-Www`, Monday `00:00:00 UTC` to Sunday `23:59:59 UTC`).
+- Awards are stored with `period_key = <weekId>`; prior weeks' awards are preserved.
+- `next_reset` is the ISO timestamp of the next Monday `00:00:00 UTC`.
 
 ---
 
-## Database
+## Database & Wallet-Scoped Queries
 
-### Migration: `0005_quest_awards.sql`
-
-```sql
-CREATE TABLE IF NOT EXISTS quest_awards (
-  id          INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  wallet      TEXT    NOT NULL,
-  chain       TEXT    NOT NULL,
-  quest_id    TEXT    NOT NULL,
-  period_key  TEXT    NOT NULL,
-  points      INTEGER NOT NULL,
-  awarded_at  INTEGER NOT NULL,
-
-  UNIQUE (wallet, chain, quest_id, period_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_quest_awards_wallet_chain
-  ON quest_awards (wallet, chain);
-```
-
-`period_key` is `'once'` for lifetime quests or an ISO week string like
-`'2026-W48'` for weekly quests.
-
-### Why INSERT OR IGNORE?
-
-Awards are written with `INSERT OR IGNORE`. On a repeated call (or concurrent
-call), the unique constraint fires silently and `meta.changes = 0` — no
-duplicate row, no error, idempotent response.
+- **Migration:** [`0005_quest_awards.sql`](../backend/migrations/0005_quest_awards.sql) creates `quest_awards` with `UNIQUE (wallet, chain, quest_id, period_key)` so `INSERT OR IGNORE` is idempotent.
+- **Wallet-scoped reads:** [`chainQueries.ts`](../backend/src/lib/chainQueries.ts) first finds `DISTINCT market_id` for `(chain, wallet)` using `idx_chain_events_chain_wallet`, skips further reads if empty, and otherwise queries only those `market_id`s in D1-safe chunks (`0006_security_indexes.sql`).
 
 ---
 
-## Evaluation flow
-
-Evaluation happens **on request** (not in the cron indexer), so the indexer's
-subrequest budget is unaffected.
-
-```
-GET /quests/:wallet?chain=avalanche
-  │
-  ├─ Validate chain + wallet address
-  ├─ Check 15-second in-memory cache
-  │
-  ├─ Fetch in parallel:
-  │     chain_events WHERE chain = ?       (all events, all types)
-  │     market_cache  WHERE chain = ?      (outcome counts)
-  │     quest_awards  WHERE wallet = ?     (existing awards)
-  │
-  ├─ applyCreatedTimes() — enrich meta with MarketCreated blockTimes
-  │
-  ├─ evaluateQuestsFull()  — pure function, returns progress map
-  │
-  ├─ For each completed quest not yet awarded:
-  │     INSERT OR IGNORE INTO quest_awards (...)
-  │
-  ├─ Re-fetch quest_awards to include any just-inserted rows
-  │
-  └─ Build + cache response
-```
-
----
-
-## Source files
+## Source Files
 
 | File | Purpose |
 |---|---|
-| `src/stats/quests.ts` | Quest definitions, evaluation engine, DB helpers |
-| `src/stats/quests.test.ts` | 33 unit tests (pure, no DB) |
-| `src/routes/quests.ts` | Hono router: `GET /quests`, `GET /quests/:wallet` |
-| `src/routes/quests.test.ts` | 13 route-level integration tests (mock D1) |
-| `migrations/0005_quest_awards.sql` | D1 migration |
+| [`backend/src/stats/quests.ts`](../backend/src/stats/quests.ts) | Quest definitions, pure evaluation engine, award helpers |
+| [`backend/src/stats/quests.test.ts`](../backend/src/stats/quests.test.ts) | Unit tests (pure, no DB) |
+| [`backend/src/routes/quests.ts`](../backend/src/routes/quests.ts) | Hono router: `GET /quests`, `GET /quests/:wallet` |
+| [`backend/src/routes/quests.test.ts`](../backend/src/routes/quests.test.ts) | Route integration tests (mock D1) |
+| [`apps/web/app/quests/page.tsx`](../apps/web/app/quests/page.tsx) | Frontend Quests UI + Coming soon section |
+| [`backend/migrations/0005_quest_awards.sql`](../backend/migrations/0005_quest_awards.sql) | D1 `quest_awards` migration |

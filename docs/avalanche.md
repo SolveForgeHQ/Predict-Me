@@ -10,7 +10,7 @@ Avalanche Fuji, running the test suite, and wiring the address into the app.
 | Field | Value |
 |---|---|
 | **Contract Address** | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` |
-| **Owner** | `0x376cBCdec2cEC23092363DD04031FBf091B450E9` |
+| **Owner** | `0x376cBCdec2cEC23092363DD04031FBf091B450E9` (verified live `owner()`) |
 | **Min Stake** | 0.01 AVAX (1e16 wei) |
 | **Grace Period** | 7 days (604800 seconds) |
 | **Block** | 59915671 |
@@ -281,7 +281,7 @@ Then redeploy the backend:
 
 ```bash
 cd backend
-npx wrangler deploy
+pnpm exec wrangler deploy
 ```
 
 ---
@@ -308,7 +308,7 @@ const { chain, chainMetadata, client } = useChain();
 
 The chain switcher is currently set to **Avalanche only**. The backend `GET /markets?chain=avalanche`
 feeds the market list. The Cloudflare Cron Trigger indexes events from the contract every minute
-into `chain_events` for the leaderboard.
+into `chain_events` for the leaderboard, profile history, activity feed, and quests.
 
 ---
 

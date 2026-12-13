@@ -1,78 +1,45 @@
 # Contributing to predict-me
 
-Thanks for your interest in contributing. This document covers the workflow for both the frontend and Soroban contracts.
+Contributions are welcome. This repository is a `pnpm` workspaces monorepo.
 
-## Project structure
-
-This repository is organized as a pnpm monorepo:
+## Repository Layout
 
 ```
 predict-me/
-├── apps/
-│   └── web/                 — Next.js frontend dApp
-├── backend/                 — Cloudflare Workers API (Hono + D1)
+├── apps/web/                  # Next.js 16 App Router frontend (Netlify)
+├── backend/                   # Cloudflare Workers API (Hono + Drizzle + D1)
 ├── blockchain/
-│   ├── stellar/contracts/   — Soroban smart contracts (Rust)
-│   └── avalanche/contracts/ — EVM smart contracts (Solidity)
+│   ├── avalanche/contracts/   # Avalanche Fuji Solidity/Foundry contracts
+│   ├── sonic/contracts/       # Sonic Testnet Solidity/Foundry contracts
+│   └── stellar/contracts/     # Legacy Soroban Rust contracts (paused work)
 ├── packages/
-│   ├── core/                — Shared Stellar & Avalanche client SDKs
-│   └── types/               — Shared TypeScript types
-└── docs/
-    ├── stellar.md           — Deployed Soroban testnet documentation
-    └── avalanche.md         — Avalanche Fuji contract documentation
+│   ├── core/                  # Shared EVM contract clients & ABIs
+│   └── types/                 # Shared TypeScript types
+└── docs/                      # Architecture, setup, deployment, and feature docs
 ```
 
-## Getting started
+## Getting Started
 
-1. Fork and clone the repo
-2. Install dependencies at the monorepo root: `pnpm install`
+1. Fork and clone the repository.
+2. Install dependencies from the root: `pnpm install`
 3. Create a feature branch: `git checkout -b feat/your-feature`
+4. See [`docs/development.md`](docs/development.md) for local environment setup and test commands.
 
-## Frontend (`apps/web`)
+## Checks Before Opening a PR
 
-```bash
-pnpm --filter web dev       # dev server at localhost:3000
-pnpm --filter web lint      # ESLint
-pnpm --filter web build     # verify production build
-```
+- **Frontend (`apps/web`):** `pnpm --filter web lint` and `pnpm --filter web build`
+- **Backend (`backend`):** `pnpm --filter backend typecheck` and `pnpm --filter backend test`
+- **Core (`packages/core`):** `pnpm --filter @predict-me/core test`
+- **Smart Contracts:** `forge test -vv` inside [`blockchain/avalanche/contracts`](blockchain/avalanche/contracts/) and [`blockchain/sonic/contracts`](blockchain/sonic/contracts/)
 
-## Contracts (`blockchain/stellar/contracts`)
+CI runs automatically on pushes and PRs to `main` via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
-```bash
-cd blockchain/stellar/contracts
-stellar contract build      # compile to WASM
-cargo test                  # run test suite
-make fmt                    # rustfmt
-make lint                   # clippy
-```
+## Commit Style
 
-Deployed Soroban Testnet Contract ID: `CCGM6LQRQNQGMUXMXHICCH73CDBYOTMV5LEJ7JWWXUBXLRFZJCPAHHXI`
+Use conventional commits: `feat:`, `fix:`, `security:`, `chore:`, `docs:`, `refactor:`.
 
-## Contributing to Open Issues
+## Pull Requests
 
-We actively welcome contributions! Check the GitHub Issues tab for scoped, prioritized tasks:
-- **AMM-based dynamic pricing** (bonding curves / LMSR)
-- **Portfolio / positions page**
-- **Dispute resolution flow**
-- **Multi-outcome market support**
-- **Decentralized oracle resolution research**
-
-## Commit style
-
-Use conventional commits: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`.
-
-## Pull requests
-
-- Keep PRs focused — one feature or fix per PR
-- Describe what changed and why
-- Run `pnpm build` (frontend) and `make test` (contracts) before pushing
-- The CI workflow (`.github/workflows/test.yml`) must pass
-
-## Code style
-
-- TypeScript: ESLint config in `frontend/eslint.config.mjs`
-- Rust: `cargo fmt` and `cargo clippy` must pass with no warnings
-
-## Questions
-
-Open an issue or start a discussion on GitHub.
+- Keep PRs focused on a single feature or fix.
+- Describe what changed, why, and how it was tested.
+- Never commit `.env`, `.dev.vars`, or private keys.

@@ -47,7 +47,7 @@ environment variables required.
 | `PredictionMarketERC20` | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` |
 | `MockERC20` (test token, 6 decimals) | `0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02` |
 
-Verify on the explorer:
+Verified on-chain via `eth_getCode` (`14,262` bytes for `PredictionMarketERC20`, `3,490` bytes for `MockERC20`). Explorer links:
 - Market: https://testnet.sonicscan.org/address/0x25D035CB295d94A073107aAB9Ac86a3655a5614E
 - Token: https://testnet.sonicscan.org/address/0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02
 
@@ -249,17 +249,16 @@ Chain ID:                     14601
    SONIC_TOKEN_ADDRESS    = "0xYourToken"
    ```
 
-4. Apply the D1 migration for the backend cache:
+4. Apply D1 migrations:
    ```bash
    cd backend
-   npx wrangler d1 execute predict-me-db --file=migrations/0001_init.sql --remote
-   npx wrangler d1 execute predict-me-db --file=migrations/0002_sonic_columns.sql --remote
+   pnpm exec wrangler d1 migrations apply DB --remote
    ```
 
 5. Deploy the backend:
    ```bash
    cd backend
-   npx wrangler deploy
+   pnpm exec wrangler deploy
    ```
 
 6. Verify on the explorer:

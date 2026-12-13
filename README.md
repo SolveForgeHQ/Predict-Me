@@ -1,154 +1,128 @@
 # predict-me
 
-A multi-chain prediction market dApp where users bet on real-world outcomes. Markets are
-created on-chain, users buy shares, and outcomes are resolved with proportional pari-mutuel
-payouts. Currently live on **Avalanche Fuji** (native AVAX) with **Sonic Testnet** (ERC-20)
-deployed and available for testing.
+A multi-chain pari-mutuel prediction market dApp on EVM testnets. Markets are created on-chain with 2–32 outcomes, users buy outcome shares, and winners split the total pool proportionally upon resolution.
+
+> **Testnet only · Not audited · Owner-resolved · Points have no cash value.** See [Status & Trust](#status--trust).
 
 ---
 
-## Live Deployments
+## Live Deployments & Infrastructure
 
-| Network | Component | Address / Identifier |
+| Component | Network / Host | Address / URL | Explorer |
+|---|---|---|---|
+| **Frontend** | Netlify (`apps/web`) | https://predict-me.netlify.app | — |
+| **Backend API** | Cloudflare Workers (`backend`) | https://predict-me-backend.0xchronosfi.workers.dev | — |
+| **Avalanche Market** (`PredictionMarket.sol`) | Avalanche Fuji (`43113`) | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` | [Snowtrace](https://testnet.snowtrace.io/address/0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa) |
+| **Sonic Market** (`PredictionMarketERC20.sol`) | Sonic Testnet (`14601`) | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` | [SonicScan](https://testnet.sonicscan.org/address/0x25D035CB295d94A073107aAB9Ac86a3655a5614E) |
+| **Sonic Token** (`MockERC20` / mUSDC, 6 decimals) | Sonic Testnet (`14601`) | `0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02` | [SonicScan](https://testnet.sonicscan.org/address/0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02) |
+
+### Supported Chains
+
+- **Avalanche Fuji** — Live in UI and backend indexer (native `AVAX`).
+- **Sonic Testnet** — Contracts deployed and indexed in backend (`mUSDC` test token); UI chain selector currently shows Avalanche Fuji while real USDC integration is pending.
+- **Stellar (Soroban)** — Not selectable in the app; legacy Rust contract code remains in [`blockchain/stellar/`](blockchain/stellar/) as paused work (see [`docs/stellar.md`](docs/stellar.md)).
+
+---
+
+## Features
+
+- **Multi-outcome markets** — 2–32 outcomes per market (`["YES", "NO"]` is the 2-outcome case).
+- **On-chain betting & pari-mutuel payouts** — Proportional payout distribution with dust-free remainder bookkeeping (`remainingPool` / `remainingWinningShares`).
+- **Owner resolution, cancel & refund** — Owner-only `resolveMarket` (after `closeTime`, auto-cancels if the winning pool is zero) and `cancelMarket`, plus permissionless `cancelUnresolved` after the 7-day grace period so stakers can always `refund()`.
+- **Leaderboard** — All-time and weekly ISO UTC season rankings computed from indexed `chain_events` via `BigInt` math (`/leaderboard`, `GET /leaderboard`, `GET /stats/:wallet`).
+- **Profile & performance** — Wallet trading history, open positions, stake/payout/profit totals (`/profile`, `/profile/[wallet]`, `GET /profile/:wallet`).
+- **Live activity feed** — Cursor-paginated on-chain event stream (`/activity`, homepage widget, `GET /feed`).
+- **Quests** — 7 on-chain quests evaluated on demand from `chain_events` + `market_cache` with idempotent `quest_awards` (`/quests`, `GET /quests`, `GET /quests/:wallet`).
+- **In progress** — Spin the Wheel (and other coming-soon quests listed in the quests UI).
+
+---
+
+## Architecture
+
+| Layer | Directory | Technology |
 |---|---|---|
-| **Avalanche Fuji** | Prediction Market (native AVAX) | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` |
-| **Sonic Testnet** | Prediction Market (ERC-20 / mUSDC) | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` |
-| **Sonic Testnet** | Mock USDC (test token, 6 decimals) | `0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02` |
-| **Stellar Testnet** | Soroban Prediction Market (code preserved, not in UI) | `CCGM6LQRQNQGMUXMXHICCH73CDBYOTMV5LEJ7JWWXUBXLRFZJCPAHHXI` |
+| Frontend | [`apps/web`](apps/web/) | Next.js 16 (App Router), React 19, Tailwind CSS v4, Wagmi, Viem, RainbowKit (Netlify) |
+| Backend & Indexer | [`backend`](backend/) | Cloudflare Workers (Hono, Drizzle ORM, Cloudflare D1 SQLite, 1-minute Cron Trigger) |
+| Shared Packages | [`packages/core`](packages/core/), [`packages/types`](packages/types/) | Chain-agnostic `PredictionMarketClient`, `AvalancheMarketClient`, `SonicMarketClient`, ABIs, shared types |
+| Smart Contracts | [`blockchain/avalanche`](blockchain/avalanche/), [`blockchain/sonic`](blockchain/sonic/) | Solidity + Foundry (`PredictionMarket.sol`, `PredictionMarketERC20.sol`) |
 
-## Live Infrastructure
-
-| Service | URL |
-|---|---|
-| **Frontend** | https://predict-me.netlify.app |
-| **Backend API** | https://predict-me-backend.0xchronosfi.workers.dev |
+On-chain logs (`MarketCreated`, `SharesBought`, `MarketResolved`, `MarketCancelled`, `WinningsClaimed`, `Refunded`) are scanned every minute by the Worker cron into D1 `chain_events`, which powers the leaderboard, profile history, activity feed, and quest evaluation. See [`docs/architecture.md`](docs/architecture.md) for the full data flow.
 
 ---
 
-## Tech Stack
+## Status & Trust
 
-| Layer | Technology |
-|---|---|
-| Monorepo | `pnpm` workspaces, TypeScript |
-| Frontend | Next.js 16 (App Router), TailwindCSS v4, deployed on Netlify |
-| EVM integration | Viem, Wagmi, RainbowKit |
-| Smart Contracts | Solidity/Foundry (Avalanche & Sonic), Soroban Rust (Stellar — code preserved) |
-| Backend | Cloudflare Workers (Hono + D1 SQLite), deployed as `predict-me-backend` |
-| Event Indexer | Cloudflare Cron Trigger (every minute), indexes into D1 `chain_events` |
+- **Testnet only:** Deployed exclusively on Avalanche Fuji and Sonic Testnet. Do not treat testnet balances or tokens (`MockERC20` has a public `mint()`) as real value.
+- **Not externally audited:** Neither the smart contracts nor the backend have undergone a third-party security audit.
+- **Owner-key resolution:** Markets are created and resolved manually by the contract owner wallet (`onlyOwner`). There is no decentralised oracle or dispute window yet.
+- **Points have no cash value:** Quest and leaderboard points are for status only.
 
 ---
 
-## Quickstart
+## Local Setup & Environment
 
 ### Prerequisites
 
 - **Node.js** ≥ 20 and **pnpm** ≥ 10 (`npm i -g pnpm`)
-- **MetaMask** or any EVM wallet connected to **Avalanche Fuji** (Chain ID 43113)
+- **Foundry** (`forge`, `cast`) if building or testing Solidity contracts
+- An EVM wallet extension (e.g. MetaMask or Core) configured for Avalanche Fuji (`43113`)
 
-### Run Locally
+### Quickstart
 
-1. **Clone and install dependencies:**
-   ```bash
-   git clone https://github.com/SolveForgeHQ/Predict-Me.git
-   cd Predict-Me
-   pnpm install
-   ```
+```bash
+# 1. Clone and install workspace dependencies
+git clone https://github.com/SolveForgeHQ/Predict-Me.git
+cd Predict-Me
+pnpm install
 
-2. **Configure environment variables:**
+# 2. Configure environment files
+cp backend/.dev.vars.example backend/.dev.vars
+cp apps/web/.env.example apps/web/.env.local
+# Edit backend/.dev.vars (set ENVIRONMENT=development and a >= 32-char JWT_SECRET)
 
-   Create `apps/web/.env.local`:
-   ```env
-   NEXT_PUBLIC_BACKEND_URL=http://127.0.0.1:8787
+# 3. Apply D1 migrations locally
+pnpm --filter backend exec wrangler d1 migrations apply DB --local
 
-   NEXT_PUBLIC_AVALANCHE_CONTRACT_ADDRESS=0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa
-   NEXT_PUBLIC_AVALANCHE_RPC_URL=https://api.avax-test.network/ext/bc/C/rpc
-   ```
-
-3. **Start the backend and frontend (two terminals):**
-   ```bash
-   # Terminal 1
-   pnpm dev:backend
-
-   # Terminal 2
-   pnpm dev:web
-   ```
-   Open [http://localhost:3000](http://localhost:3000).
-
----
-
-## Project Structure
-
+# 4. Run backend (http://127.0.0.1:8787) and frontend (http://localhost:3000)
+pnpm dev:backend
+pnpm dev:web
 ```
-predict-me/
-├── apps/
-│   └── web/                 # Next.js 16 App Router dApp (Netlify)
-├── backend/                 # Cloudflare Workers API (Hono + D1 + Cron indexer)
-├── blockchain/
-│   ├── avalanche/contracts/ # Avalanche Fuji smart contracts (Solidity/Foundry)
-│   ├── sonic/contracts/     # Sonic Testnet ERC-20 market contracts (Solidity/Foundry)
-│   └── stellar/contracts/   # Soroban smart contract (code preserved, not in UI)
-├── packages/
-│   ├── core/                # Shared EVM contract clients (Avalanche, Sonic)
-│   └── types/               # Shared TypeScript schemas & interfaces
-└── docs/
-    ├── avalanche.md         # Avalanche deployment guide
-    ├── sonic.md             # Sonic deployment guide
-    └── architecture.md      # System architecture overview
+
+See [`docs/development.md`](docs/development.md) for the full environment variable tables per package and local indexer backfill instructions.
+
+### Test Commands
+
+```bash
+# Backend unit, route, indexer & security tests
+pnpm --filter backend test
+
+# Backend TypeScript check
+pnpm --filter backend typecheck
+
+# Shared core SDK tests
+pnpm --filter @predict-me/core test
+
+# Frontend lint & production build
+pnpm --filter web lint
+pnpm --filter web build
+
+# Smart contracts (Foundry)
+cd blockchain/avalanche/contracts && forge test -vv
+cd blockchain/sonic/contracts && forge test -vv
 ```
 
 ---
 
-## Selectable Chains
+## Documentation Index
 
-The UI currently supports two chains. Stellar code is preserved in the codebase
-but is not shown in the chain selector.
-
-| Chain | Status | Currency | Contract |
-|---|---|---|---|
-| Avalanche Fuji | ✅ Active | AVAX | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` |
-| Sonic Testnet | 🔶 Deployed, UI hidden | mUSDC | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` |
-| Stellar Testnet | 🔇 Code preserved | XLM | — |
-
----
-
-## Backend
-
-The Hono API runs on **Cloudflare Workers** at
-`https://predict-me-backend.0xchronosfi.workers.dev`.
-
-Key routes:
-- `GET /health` — returns `"OK"`
-- `GET /markets?chain=avalanche|sonic|all` — returns cached markets
-- `GET /markets/:id?chain=avalanche` — returns a single market
-- `POST /auth/login` — signs a Stellar message and issues a 24-hour JWT
-- `GET /debug/events` — event counts from D1 chain_events table (dev)
-
-The backend uses **Cloudflare D1** (SQLite) for:
-- `market_cache` — market state synced every 30 seconds from on-chain
-- `chain_events` — raw on-chain events indexed by the cron trigger
-- `indexer_state` — last indexed block per chain
-- `price_history` — odds snapshots for the price chart
-- `users`, `leaderboard_snapshots`, `quests` — leaderboard data (v2)
-
----
-
-## Current Status
-
-- **Live on Avalanche Fuji** — markets can be created, traded, resolved, and claimed
-- **Sonic Testnet** — fully deployed and indexed, UI hidden pending stablecoin integration
-- **Event Indexer** — cron runs every minute, indexes `SharesBought`, `WinningsClaimed`, etc.
-- **Price History Chart** — live on market detail pages, fed by D1 snapshots
-- **Leaderboard** — D1 tables and indexer in place; UI shows placeholder data (v2)
-
----
-
-## Roadmap (v2)
-
-- Real USDC on Sonic (replace MockERC20)
-- Re-enable Sonic in the chain selector UI
-- Leaderboard: real rankings from indexed chain_events
-- Oracle-based resolution instead of manual admin
-- AMM pricing (bonding curves like Polymarket)
-- Portfolio dashboard
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for open issues.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Repository architecture summary
+- [`ROADMAP.md`](ROADMAP.md) — Delivered milestones and upcoming work
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR workflow
+- [`docs/architecture.md`](docs/architecture.md) — End-to-end system, D1 schema, and contract design
+- [`docs/development.md`](docs/development.md) — Local setup, env var reference, and test commands
+- [`docs/backend-deployment.md`](docs/backend-deployment.md) — Cloudflare Workers & D1 migration/deploy guide
+- [`docs/avalanche.md`](docs/avalanche.md) — Avalanche Fuji contract deployment guide
+- [`docs/sonic.md`](docs/sonic.md) — Sonic Testnet contract deployment guide
+- [`docs/leaderboard.md`](docs/leaderboard.md) — Leaderboard math, seasons, and API spec
+- [`docs/quests.md`](docs/quests.md) — Quests engine, qualifying rules, and API spec
+- [`docs/stellar.md`](docs/stellar.md) — Legacy Stellar Soroban reference (paused work)

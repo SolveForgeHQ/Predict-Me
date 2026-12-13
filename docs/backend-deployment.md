@@ -1,178 +1,117 @@
 # Backend Deployment Guide
 
 This document covers deploying the Predict-Me backend (a Cloudflare Worker) to production.
-The backend indexes two chains — **Sonic testnet** and **Avalanche Fuji** — and stores all
-events in a Cloudflare D1 database.
+The backend serves the REST API and indexes two EVM testnets — **Avalanche Fuji** and **Sonic Testnet** — into Cloudflare D1.
 
 ---
 
 ## Prerequisites
 
 | Tool | Version | Install |
-|------|---------|---------|
-| Node.js | ≥ 18 | https://nodejs.org |
-| pnpm | ≥ 8 | `npm i -g pnpm` |
-| Wrangler | ≥ 3 | `pnpm add -g wrangler` |
+|---|---|---|
+| Node.js | ≥ 20 | https://nodejs.org |
+| pnpm | ≥ 10 | `npm i -g pnpm` |
+| Wrangler | ≥ 3 (`backend` devDependency) | `pnpm install` |
 
 Log in to Cloudflare once:
 
 ```bash
-wrangler login
+pnpm --filter backend exec wrangler login
 ```
 
 ---
 
 ## Environment Variables
 
-### Non-secret vars (`wrangler.toml` → `[vars]`)
+### Non-secret vars (`backend/wrangler.toml` → `[vars]`)
 
-These are committed and version-controlled:
-
-| Variable | Description |
+| Variable | Value / Description |
 |---|---|
-| `SONIC_RPC_URL` | Sonic testnet JSON-RPC endpoint |
-| `SONIC_START_BLOCK` | First block to index on Sonic |
-| `SONIC_CONTRACT_ADDRESS` | Predict-Me contract address on Sonic |
-| `SONIC_TOKEN_ADDRESS` | USDC/token address on Sonic |
+| `ENVIRONMENT` | `"production"` in `wrangler.toml` (disables `/__scheduled` and `/debug/events`) |
+| `FRONTEND_ORIGIN` | Comma-separated allowed CORS origins (`https://predict-me.netlify.app,http://localhost:3000`) |
 | `AVALANCHE_RPC_URL` | Avalanche Fuji JSON-RPC endpoint |
-| `AVALANCHE_START_BLOCK` | First block to index on Avalanche Fuji |
-| `AVALANCHE_CONTRACT_ADDRESS` | Predict-Me contract address on Avalanche Fuji |
-| `FRONTEND_ORIGIN` | Allowed CORS origin (e.g. `https://predict-me.app`) |
+| `AVALANCHE_CONTRACT_ADDRESS` | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` |
+| `AVALANCHE_START_BLOCK` | `59915671` |
+| `SONIC_RPC_URL` | Sonic Testnet JSON-RPC endpoint |
+| `SONIC_CONTRACT_ADDRESS` | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` |
+| `SONIC_TOKEN_ADDRESS` | `0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02` |
+| `SONIC_START_BLOCK` | `19241084` |
 
 ### Secrets (never in `wrangler.toml`)
 
-Set each secret with Wrangler — they are stored encrypted in Cloudflare's vault:
+Set `JWT_SECRET` (must be **≥ 32 characters**; the Worker fails closed with `500` otherwise):
 
 ```bash
-wrangler secret put JWT_SECRET
-# paste the value at the prompt
+cd backend
+pnpm exec wrangler secret put JWT_SECRET
 ```
 
 ---
 
 ## Local Development
 
-1. Copy `.dev.vars.example` to `.dev.vars` and fill in real values:
+1. Copy `.dev.vars.example` to `.dev.vars` and fill in values (`ENVIRONMENT=development` and a ≥ 32-char `JWT_SECRET`):
 
-```bash
-cp backend/.dev.vars.example backend/.dev.vars
-```
+   ```bash
+   cp backend/.dev.vars.example backend/.dev.vars
+   ```
 
-2. Start the local dev server (from repo root):
+2. Apply D1 migrations locally:
 
-```bash
-pnpm dev:backend
-# or directly:
-cd backend && pnpm dev
-```
+   ```bash
+   cd backend
+   pnpm exec wrangler d1 migrations apply DB --local
+   ```
 
-This runs `wrangler dev --test-scheduled`, which lets you trigger the cron handler
-by visiting `http://localhost:8787/__scheduled?cron=*+*+*+*+*`.
+3. Start the local dev server (from repo root):
+
+   ```bash
+   pnpm dev:backend
+   ```
+
+   With `ENVIRONMENT=development`, you can trigger the cron handler manually at `http://127.0.0.1:8787/__scheduled?cron=*+*+*+*+*` and inspect indexed event counts at `http://127.0.0.1:8787/debug/events`.
 
 ---
 
 ## Database Migrations
 
-The D1 database ID is **`34402d4b-3454-406f-aef4-e36aa9ae2cd8`** (bound as `DB` in `wrangler.toml`).
+The D1 database ID is `34402d4b-3454-406f-aef4-e36aa9ae2cd8` (bound as `DB` in `backend/wrangler.toml`). Migrations `0001`–`0006` live in [`backend/migrations/`](../backend/migrations/).
 
-Apply pending migrations to the **remote** (production) database before deploying:
+Apply pending migrations to **production (remote)** D1 before deploying:
 
 ```bash
 cd backend
 pnpm exec wrangler d1 migrations apply DB --remote
 ```
 
-For local development, apply against the local D1:
-
-```bash
-pnpm exec wrangler d1 migrations apply DB --local
-```
-
 ---
 
 ## Deploying
 
-### Dry-run (validates config without uploading)
-
 ```bash
 cd backend
-pnpm exec wrangler deploy --dry-run
-# or from repo root:
-pnpm --filter backend exec wrangler deploy --dry-run
+pnpm exec wrangler deploy --dry-run   # validate bundle/config
+pnpm exec wrangler deploy             # publish to Cloudflare Workers
 ```
 
-### Production deploy
-
-```bash
-cd backend
-pnpm exec wrangler deploy
-```
-
-Wrangler will output the Worker URL (e.g. `https://predict-me-backend.<account>.workers.dev`).
+Live production URL: `https://predict-me-backend.0xchronosfi.workers.dev`.
 
 ---
 
 ## Verifying the Deployment
 
-Tail live logs:
-
 ```bash
-wrangler tail
+cd backend
+pnpm exec wrangler tail
+curl https://predict-me-backend.0xchronosfi.workers.dev/health
 ```
 
-Check the health endpoint:
-
-```bash
-curl https://predict-me-backend.<account>.workers.dev/health
-```
-
-Manually trigger a scheduled indexer run (useful right after first deploy to bootstrap):
-
-```bash
-curl "https://predict-me-backend.<account>.workers.dev/__scheduled?cron=*+*+*+*+*"
-# Note: this endpoint is only reachable when workers.dev preview is enabled or via Wrangler local dev.
-# In production, trigger via: wrangler dev --remote and visit the __scheduled URL.
-```
+*(Note: `/__scheduled` and `/debug/events` return `404` in production when `ENVIRONMENT = "production"`.)*
 
 ---
 
-## Subrequest Budget & Backfill Calculations
+## Subrequest Budget & Security Controls
 
-Cloudflare Workers **Free plan** allows **50 subrequests per execution**.
-
-Each scheduled cron run (triggered every minute) is split across both chains:
-
-| Chain | Block range/run | Subrequests (worst case) |
-|---|---|---|
-| Sonic testnet | 5 × 1,000 = 5,000 blocks | 1 (getBlockNumber) + 5 (getLogs) + ≤5 (timestamps) = **11** |
-| Avalanche Fuji | 20 × 100 = 2,000 blocks | 1 (getBlockNumber) + 20 (getLogs) + ≤5 (timestamps) = **26** |
-| **Total** | — | **≤ 37** (13 under the 50 limit) |
-
-Both indexers save a checkpoint after **every individual range**, so a crash or timeout
-never reprocesses already-indexed blocks.
-
-### 16,000-block backfill
-
-| Chain | Blocks/run | Runs needed | Time at 1 run/min |
-|---|---|---|---|
-| Sonic | 5,000 | ⌈16,000 / 5,000⌉ = **4 runs** | ~4 minutes |
-| Avalanche | 2,000 | ⌈16,000 / 2,000⌉ = **8 runs** | ~8 minutes |
-
----
-
-## CORS
-
-The `FRONTEND_ORIGIN` var controls which origin may call the API.
-Wildcards are **never** allowed — the middleware returns `403` for any origin not
-matching `FRONTEND_ORIGIN` exactly.
-
----
-
-## Known Limits
-
-- **Sonic & Avalanche Fuji only** — no other chains are indexed.
-- **Wallets are pseudonymous** — the leaderboard shows truncated addresses; no PII is stored.
-- **Public RPCs are rate-limited** — if you hit 429s during backfill, switch to a dedicated
-  RPC endpoint and update `SONIC_RPC_URL` / `AVALANCHE_RPC_URL` in `wrangler.toml`.
-- **Free plan** — 50 subrequests/execution, 100,000 requests/day, 10 ms CPU time (not wall time).
-  Upgrade to Workers Paid for higher limits if the cron takes longer than the free budget.
+- **Cron budget:** Cloudflare Workers Free plan allows **50 subrequests per execution**. Each 1-minute cron run scans up to `5 × 1,000` blocks on Sonic (`<= 11` subrequests) and `20 × 100` blocks on Avalanche (`<= 26` subrequests), saving checkpoints per range.
+- **CORS & Cookies:** `FRONTEND_ORIGIN` never allows `*`. Auth cookies use `HttpOnly; Secure; SameSite=None` to support cross-origin requests from Netlify (`predict-me.netlify.app`) to `workers.dev`, paired with D1 `sessions` validation and deletion on logout.
+- **Rate Limiting:** Bounded sliding-window rate limits enforce `5 req/min` per IP on `POST /auth/login` and `120 req/min` per IP on public API routes.
