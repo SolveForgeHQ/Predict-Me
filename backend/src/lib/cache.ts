@@ -49,6 +49,10 @@ export class BoundedTtlCache<V> {
     this.store.set(key, { value, expiresAt: now + ttlMs });
   }
 
+  delete(key: string): void {
+    this.store.delete(key);
+  }
+
   clear(): void {
     this.store.clear();
   }
@@ -119,6 +123,10 @@ export class SlidingWindowRateLimiter {
 
     this.store.set(key, { count: 1, windowStart: now });
     return { allowed: true, retryAfterSec: 0 };
+  }
+
+  delete(key: string): void {
+    this.store.delete(key);
   }
 
   clear(): void {

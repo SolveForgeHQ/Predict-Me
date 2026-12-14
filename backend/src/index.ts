@@ -9,6 +9,8 @@ import { feedRouter } from './routes/feed';
 import { runSonicIndexer } from './indexer/sonic';
 import { runAvalancheIndexer } from './indexer/avalanche';
 import questsRoute from './routes/quests';
+import spinRoute from './routes/spin';
+import spinRouter from './routes/spin';
 import { SlidingWindowRateLimiter } from './lib/cache';
 
 interface EnvBindings {
@@ -47,14 +49,18 @@ app.use('*', cors({
 // Stricter limit on POST /auth/login (5 req/min); general limit on public routes (120 req/min).
 const LOGIN_LIMIT = 5;
 const LOGIN_WINDOW_MS = 60_000;
+const SPIN_LIMIT = 20;
+const SPIN_WINDOW_MS = 60_000;
 const PUBLIC_LIMIT = 120;
 const PUBLIC_WINDOW_MS = 60_000;
 
 const loginAttempts = new SlidingWindowRateLimiter(LOGIN_LIMIT, LOGIN_WINDOW_MS, 2000);
+const spinRequests = new SlidingWindowRateLimiter(SPIN_LIMIT, SPIN_WINDOW_MS, 2000);
 const publicRequests = new SlidingWindowRateLimiter(PUBLIC_LIMIT, PUBLIC_WINDOW_MS, 5000);
 
 export function clearRateLimiters(): void {
   loginAttempts.clear();
+  spinRequests.clear();
   publicRequests.clear();
 }
 
@@ -78,6 +84,19 @@ app.use('/auth/login', async (c, next) => {
     );
   }
 
+  return next();
+});
+
+app.use('/spin/*', async (c, next) => {
+  if (c.req.method === 'OPTIONS') return next();
+  const decision = spinRequests.check(getClientIp(c));
+  if (!decision.allowed) {
+    c.header('Retry-After', String(decision.retryAfterSec));
+    return c.json(
+      { error: 'Too many spin requests. Please wait a minute and try again.' },
+      429,
+    );
+  }
   return next();
 });
 
@@ -123,6 +142,8 @@ app.route('/stats', statsRouter);
 app.route('/profile', profileRouter);
 app.route('/feed', feedRouter);
 app.route('/quests', questsRoute);
+app.route('/spin', spinRoute);
+app.route('/spin', spinRouter);
 
 // ── Cron handler — Cloudflare Scheduled Worker ───────────────
 // Triggered every minute via the schedule in wrangler.toml.

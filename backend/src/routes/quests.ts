@@ -29,6 +29,7 @@ import {
   fetchEventsForMarkets,
   fetchMarketCacheByIds,
 } from '../lib/chainQueries';
+import { fetchWalletSpinPoints } from '../stats/spin';
 
 interface EnvBindings {
   DB?: D1Database;
@@ -41,6 +42,10 @@ const questCache = new BoundedTtlCache<unknown>(500, CACHE_TTL_MS);
 
 export function clearQuestCache(): void {
   questCache.clear();
+}
+
+export function invalidateQuestCache(chain: string, wallet: string): void {
+  questCache.delete(`${chain}:${wallet.toLowerCase()}`);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -160,9 +165,10 @@ questsRouter.get('/:wallet', async (c) => {
   const nowSec = Math.floor(now / 1000);
 
   // ── 4. Fetch wallet-scoped data in parallel ──────────────────────────────────
-  const [{ events, marketMeta }, existingAwards] = await Promise.all([
+  const [{ events, marketMeta }, existingAwards, spinPoints] = await Promise.all([
     fetchWalletScopedData(db, chain, walletParam),
     fetchWalletAwards(db, normalizedWallet, chain),
+    fetchWalletSpinPoints(db, normalizedWallet, chain),
   ]);
 
   // Enrich market meta with MarketCreated block times from chain_events
@@ -209,7 +215,7 @@ questsRouter.get('/:wallet', async (c) => {
   );
 
   // ── 8. Build response ─────────────────────────────────────────────────────────
-  let totalPoints = 0;
+  let totalPoints = spinPoints;
   for (const a of finalAwards) {
     totalPoints += a.points;
   }

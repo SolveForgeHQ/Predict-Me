@@ -115,6 +115,24 @@ export const chainEvents = sqliteTable('chain_events', {
 }));
 
 /**
+ * spin_results — one row per wallet × chain × UTC day.
+ * spin_date is 'YYYY-MM-DD' in UTC.
+ * UNIQUE(wallet, chain, spin_date) prevents double-awards.
+ */
+export const spinResults = sqliteTable('spin_results', {
+  id:        integer('id').primaryKey({ autoIncrement: true }),
+  wallet:    text('wallet').notNull(),
+  chain:     text('chain').notNull(),
+  spinDate:  text('spin_date').notNull(),   // 'YYYY-MM-DD'
+  points:    integer('points').notNull(),
+  createdAt: integer('created_at').notNull(), // Unix seconds
+}, (t) => ({
+  uniqSpin: unique('spin_results_wallet_chain_date_unique').on(
+    t.wallet, t.chain, t.spinDate
+  ),
+}));
+
+/**
  * quest_awards — one row per wallet × quest × period.
  * period_key is 'once' for lifetime quests or an ISO week ID like '2026-W44' for weekly.
  * The UNIQUE constraint makes INSERT OR IGNORE idempotent.
@@ -132,3 +150,5 @@ export const questAwards = sqliteTable('quest_awards', {
     t.wallet, t.chain, t.questId, t.periodKey
   ),
 }));
+
+
