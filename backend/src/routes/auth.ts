@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { sign, verify } from 'hono/jwt';
 import { Keypair } from '@stellar/stellar-sdk';
+import { verifyMessage } from 'viem';
 import { getJwtSecret } from '../lib/security';
 /**
  * Expected shape of the message the client signs.

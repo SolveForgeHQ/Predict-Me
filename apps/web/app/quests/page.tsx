@@ -24,26 +24,11 @@ import {
   type QuestDefinition,
   type QuestProgress,
 } from "@/lib/quests";
+import SpinCard from "@/components/SpinCard";
 
 // ── Coming-soon quests (not built yet, no progress, no points) ──
 
 const COMING_SOON: QuestDefinition[] = [
-  {
-    id: "spin_wheel",
-    title: "Spin the Wheel",
-    description: "Daily free spin — reset at midnight UTC.",
-    points: 0,
-    period: "weekly",
-    target: 1,
-  },
-  {
-    id: "daily_spin",
-    title: "Daily Spin",
-    description: "Complete your daily spin.",
-    points: 0,
-    period: "weekly",
-    target: 1,
-  },
   {
     id: "high_volume",
     title: "High Volume Trader",
@@ -422,6 +407,7 @@ export default function QuestsPage() {
   const [retryTick, setRetryTick] = useState(0);
   const [settledKey, setSettledKey] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [bonusPoints, setBonusPoints] = useState(0);
 
   const fetchKey = `${chain}:${connected && publicKey ? publicKey : "anon"}:${retryTick}`;
   const loading = settledKey !== fetchKey;
@@ -524,7 +510,7 @@ export default function QuestsPage() {
         <>
           {/* Points header when connected, or connect prompt when disconnected */}
           {connected && walletData ? (
-            <PointsHeader totalPoints={walletData.totalPoints} />
+            <PointsHeader totalPoints={walletData.totalPoints + bonusPoints} />
           ) : (
             <ConnectBanner onConnect={connect} />
           )}
@@ -539,6 +525,20 @@ export default function QuestsPage() {
           ) : (
             <EmptyState />
           )}
+
+          {/* Daily Spin wheel */}
+          <div className="mb-5">
+            <p
+              className="text-xs font-semibold uppercase tracking-wider mb-3 px-1"
+              style={{ color: "#8B93A7" }}
+            >
+              Daily spin
+            </p>
+            <SpinCard
+              chain={chain}
+              onPointsEarned={(pts) => setBonusPoints((b) => b + pts)}
+            />
+          </div>
 
           {/* Coming soon group */}
           <div className="mb-5">
