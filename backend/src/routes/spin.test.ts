@@ -47,9 +47,9 @@ class MockD1 {
   private runFirst(sql: string, args: unknown[]): Record<string, unknown> | null {
     if (sql.includes('spin_results') && sql.includes('SELECT id')) {
       const [wallet, chain, spinDate] = args as [string, string, string];
-      return this.spinRows.find(
+      return (this.spinRows.find(
         (r) => r.wallet === wallet && r.chain === chain && r.spin_date === spinDate
-      ) ?? null;
+      ) as unknown as Record<string, unknown>) ?? null;
     }
     if (sql.includes('chain_events') && sql.includes('SharesBought')) {
       const [chain, wallet] = args as [string, string];
