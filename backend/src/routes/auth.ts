@@ -88,15 +88,31 @@ auth.post('/login', async (c) => {
     );
   }
 
-  // ── 5. Verify the Ed25519 signature ───────────────────────────
+  // ── 5. Verify signature — Stellar (Ed25519) or EVM (ECDSA) ──
+  const isEvm = /^0x[a-fA-F0-9]{40}$/.test(address);
   let isValid = false;
-  try {
-    const keypair = Keypair.fromPublicKey(address);
-    const messageBytes = new TextEncoder().encode(message);
-    const signatureBytes = Uint8Array.from(atob(signedMessage), (c) => c.charCodeAt(0));
-    isValid = keypair.verify(messageBytes as unknown as Buffer, signatureBytes as unknown as Buffer);
-  } catch {
-    return c.json({ error: 'Invalid Stellar address.' }, 400);
+
+  if (isEvm) {
+    // EVM: personal_sign / eth_sign — viem verifyMessage recovers the signer
+    try {
+      isValid = await verifyMessage({
+        address: address as `0x${string}`,
+        message,
+        signature: signedMessage as `0x${string}`,
+      });
+    } catch {
+      return c.json({ error: 'Invalid EVM signature.' }, 400);
+    }
+  } else {
+    // Stellar: Ed25519 keypair verify
+    try {
+      const keypair = Keypair.fromPublicKey(address);
+      const messageBytes = new TextEncoder().encode(message);
+      const signatureBytes = Uint8Array.from(atob(signedMessage), (c) => c.charCodeAt(0));
+      isValid = keypair.verify(messageBytes as unknown as Buffer, signatureBytes as unknown as Buffer);
+    } catch {
+      return c.json({ error: 'Invalid Stellar address.' }, 400);
+    }
   }
 
   if (!isValid) {
@@ -148,11 +164,18 @@ auth.post('/login', async (c) => {
   }
 
   // ── 8. Build and sign the JWT ─────────────────────────────────
-  // sig fingerprint: first 16 bytes of the raw Ed25519 signature
-  const sigBytes = Uint8Array.from(atob(signedMessage), (ch) => ch.charCodeAt(0));
-  const sigFp    = Array.from(sigBytes.slice(0, 16))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  // sig fingerprint: first 16 bytes of the signature
+  let sigFp: string;
+  if (isEvm) {
+    // EVM signature is hex 0x-prefixed — take first 16 bytes from hex
+    sigFp = signedMessage.slice(2, 34); // 32 hex chars = 16 bytes
+  } else {
+    // Stellar signature is base64
+    const sigBytes = Uint8Array.from(atob(signedMessage), (ch) => ch.charCodeAt(0));
+    sigFp = Array.from(sigBytes.slice(0, 16))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
 
   const token = await sign(
     {

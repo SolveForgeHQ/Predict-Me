@@ -1,21 +1,8 @@
 "use client";
 
 /**
- * SpinCard.tsx
- *
- * Daily spin wheel card for the quests page.
- *
- * States:
- *   not_connected   — wallet not connected
- *   no_session      — wallet connected but no backend JWT session
- *   signing_in      — waiting for wallet signature
- *   loading         — fetching spin status
- *   no_bet          — eligible=false (no qualifying bet)
- *   ready           — eligible, not yet spun today
- *   spinning        — POST /spin in flight + animation
- *   result          — just spun, showing prize
- *   already_spun    — already spun today, countdown to midnight
- *   error           — network/API failure
+ * SpinCard.tsx — chain-aware sign-in uses wagmi signMessage for EVM,
+ * StellarWalletsKit for Stellar.
  */
 
 import {
@@ -23,7 +10,6 @@ import {
   useEffect,
   useRef,
   useCallback,
-  useReducer,
 } from "react";
 import {
   Gift,
@@ -37,7 +23,9 @@ import {
   Loader2,
 } from "lucide-react";
 import { useWallet } from "@/context/WalletContext";
-import { loginWithWallet } from "@/lib/auth";
+import { useChain } from "@/context/ChainContext";
+import { apiFetch } from "@/lib/api";
+import { useSignMessage } from "wagmi";
 import {
   fetchSpinConfig,
   fetchSpinStatus,
@@ -93,6 +81,8 @@ function useCountdown(target: string | null): string {
 
 export default function SpinCard({ chain, onPointsEarned }: SpinCardProps) {
   const { connected, publicKey, connect } = useWallet();
+  const { chain: activeChain } = useChain();
+  const { signMessageAsync } = useSignMessage();
 
   const [spinState, setSpinState] = useState<SpinState>("loading");
   const [config, setConfig] = useState<SpinConfig | null>(null);
@@ -160,14 +150,34 @@ export default function SpinCard({ chain, onPointsEarned }: SpinCardProps) {
     if (!publicKey) return;
     setSpinState("signing_in");
     try {
-      await loginWithWallet(publicKey);
+      const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      const message = JSON.stringify({ address: publicKey, timestamp: Date.now(), nonce });
+
+      let signedMessage: string;
+      if (activeChain === "avalanche") {
+        // EVM: wagmi personal_sign
+        signedMessage = await signMessageAsync({ message });
+      } else {
+        // Stellar: StellarWalletsKit (dynamic import to avoid SSR issues)
+        const { signMessage } = await import("@/lib/wallet");
+        signedMessage = await signMessage(message);
+      }
+
+      await apiFetch<{ ok: boolean }>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ address: publicKey, message, signedMessage }),
+      });
+
       setHasSession(true);
       await loadStatus();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Sign-in failed.");
+      const msg = err instanceof Error ? err.message : "Sign-in failed.";
+      setErrorMsg(msg);
       setSpinState("error");
     }
-  }, [publicKey, loadStatus]);
+  }, [publicKey, activeChain, signMessageAsync, loadStatus]);
 
   // ── Spin ─────────────────────────────────────────────────────
   const handleSpin = useCallback(async () => {
