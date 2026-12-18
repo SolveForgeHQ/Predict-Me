@@ -116,7 +116,7 @@ cd blockchain/sonic/contracts && forge test -vv
 ## Documentation Index
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Repository architecture summary
-- [`ROADMAP.md`](ROADMAP.md) — Delivered milestones and upcoming work
+- [`ROADMAP.md`](ROADMAP.md) — Delivered milestones, upcoming work, and [requirements before any rewards are tied to points](ROADMAP.md#required-before-any-rewards-are-tied-to-points)
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Contribution guidelines and PR workflow
 - [`docs/architecture.md`](docs/architecture.md) — End-to-end system, D1 schema, and contract design
 - [`docs/development.md`](docs/development.md) — Local setup, env var reference, and test commands

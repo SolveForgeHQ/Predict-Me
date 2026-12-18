@@ -144,6 +144,20 @@ isWin           = entitled_payout > wallet_total_stake
 
 ---
 
+## Required before any rewards are tied to points
+
+> **No cash value or prize may be attached to points until every item below is complete.**
+
+1. **NOT BUILT** — **Per-wallet stake requirement:** Today `MIN_QUEST_STAKE` applies per bet, not per wallet, so many wallets each placing a minimum bet can still farm points; this is acceptable only while points have no cash value.
+2. **NOT BUILT** — **Per-wallet point caps:** Add daily and weekly caps on points earned per wallet across both quests and the spin wheel.
+3. **NOT BUILT** — **Wallet-age or activity rule:** Block new wallets from earning quest points or spins until they have been active for a set number of days.
+4. **NOT BUILT** — **Closed/resolved market requirement:** Count a bet toward quests only once its market has closed or resolved.
+5. **NOT BUILT** — **Fixed weekly reward pool:** Pay rewards from a fixed weekly pool split by share of points, with a maximum per wallet, so extra wallets dilute shares and cannot drain more than the pool.
+6. **NOT BUILT** — **Sybil detection and manual review:** Detect wallets funded from the same source and manually review top earners before any payout.
+7. **NOT BUILT** — **Payout eligibility:** Enforce a minimum payout threshold, sanctions and identity checks, and a legal review for the countries we serve.
+
+---
+
 ## Database & Wallet-Scoped Queries
 
 - **Migration:** [`0005_quest_awards.sql`](../backend/migrations/0005_quest_awards.sql) creates `quest_awards` with `UNIQUE (wallet, chain, quest_id, period_key)` so `INSERT OR IGNORE` is idempotent.
