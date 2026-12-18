@@ -3,6 +3,7 @@
 
 #![no_std]
 
+#[allow(deprecated)]
 pub mod market;
 pub mod storage;
 
