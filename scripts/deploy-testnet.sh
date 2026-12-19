@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deploy the Predict-Me Soroban contract to Stellar Testnet and initialize it.
+# Deploy and atomically initialize the Predict-Me Soroban contract on Stellar Testnet
+# via its __constructor (preventing initialization front-running).
 #
 # Required environment variables:
 #   STELLAR_IDENTITY   — Stellar CLI identity name (configured locally with `stellar keys generate`
@@ -8,7 +9,7 @@
 #
 # Optional environment variables:
 #   ADMIN_ADDRESS      — Contract admin address (G... or C...). Defaults to STELLAR_IDENTITY's address.
-#   MIN_STAKE          — Minimum stake per buy_shares call in token base units (default: 1000000)
+#   MIN_STAKE          — Minimum stake per buy_shares call in token base units (default: 10000000 = 1 XLM)
 #   GRACE_PERIOD       — Seconds after close time before anyone can call cancel_unresolved (default: 86400)
 #   STELLAR_NETWORK    — Stellar CLI network name (default: testnet)
 #
@@ -21,7 +22,7 @@ set -euo pipefail
 : "${TOKEN_ADDRESS:?TOKEN_ADDRESS env var is required (Soroban token contract ID)}"
 
 STELLAR_NETWORK="${STELLAR_NETWORK:-testnet}"
-MIN_STAKE="${MIN_STAKE:-1000000}"
+MIN_STAKE="${MIN_STAKE:-10000000}"
 GRACE_PERIOD="${GRACE_PERIOD:-86400}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,29 +47,22 @@ if [[ ! -f "${WASM_PATH}" ]]; then
   exit 1
 fi
 
-echo "Deploying predict_me.wasm to ${STELLAR_NETWORK} using identity '${STELLAR_IDENTITY}'..."
+echo "Deploying and constructing predict_me.wasm on ${STELLAR_NETWORK} using identity '${STELLAR_IDENTITY}'..."
 CONTRACT_ID="$(
   stellar contract deploy \
     --wasm "${WASM_PATH}" \
     --source "${STELLAR_IDENTITY}" \
-    --network "${STELLAR_NETWORK}"
+    --network "${STELLAR_NETWORK}" \
+    -- \
+    --admin "${ADMIN_ADDRESS}" \
+    --token "${TOKEN_ADDRESS}" \
+    --min_stake "${MIN_STAKE}" \
+    --grace_period "${GRACE_PERIOD}"
 )"
-
-echo "Initializing contract ${CONTRACT_ID}..."
-stellar contract invoke \
-  --id "${CONTRACT_ID}" \
-  --source "${STELLAR_IDENTITY}" \
-  --network "${STELLAR_NETWORK}" \
-  -- \
-  initialize \
-  --admin "${ADMIN_ADDRESS}" \
-  --token "${TOKEN_ADDRESS}" \
-  --min_stake "${MIN_STAKE}" \
-  --resolution_grace_period "${GRACE_PERIOD}"
 
 echo ""
 echo "=========================================="
-echo " Deployment & initialization complete"
+echo " Deployment & construction complete"
 echo "=========================================="
 echo "Contract ID:  ${CONTRACT_ID}"
 echo "Network:      ${STELLAR_NETWORK}"

@@ -1,5 +1,5 @@
 // market.rs
-// Core prediction market logic: initialize, create, buy, resolve, cancel, claim, refund.
+// Core prediction market logic: constructor, create, buy, resolve, cancel, claim, refund.
 // Multi-outcome: N >= 2 outcomes per market (up to MAX_OUTCOMES = 32). Binary YES/NO is
 // the N=2 case with outcomes ["YES", "NO"] (index 0 = YES, 1 = NO).
 
@@ -34,17 +34,17 @@ fn get_token_client(env: &Env) -> token::Client<'_> {
 }
 
 // ---------------------------------------------------------------------------
-// Initialization
+// Constructor
 // ---------------------------------------------------------------------------
 
-/// Initializes the contract once with admin, staking token, minimum stake, and grace period.
-/// `admin` need not be the deployer.
-pub fn initialize(
+/// Initializes the contract atomically at deploy time with admin, staking token,
+/// minimum stake, and grace period. `admin` need not be the deployer.
+pub fn construct(
     env: Env,
     admin: Address,
     token: Address,
     min_stake: i128,
-    resolution_grace_period: u64,
+    grace_period: u64,
 ) {
     if storage::is_initialized(&env) {
         panic!("Already initialized");
@@ -56,7 +56,7 @@ pub fn initialize(
     storage::set_admin(&env, &admin);
     storage::set_token(&env, &token);
     storage::set_min_stake(&env, min_stake);
-    storage::set_grace_period(&env, resolution_grace_period);
+    storage::set_grace_period(&env, grace_period);
     storage::extend_instance_ttl(&env);
 }
 

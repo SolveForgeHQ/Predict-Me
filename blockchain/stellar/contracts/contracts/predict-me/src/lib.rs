@@ -15,19 +15,19 @@ pub struct PredictMeContract;
 
 #[contractimpl]
 impl PredictMeContract {
-    /// Initialize the contract once.
+    /// Construct and initialize the contract atomically at deploy time.
     /// `admin` need not be the deployer. `token` is the Soroban token contract address
     /// used for staking and payouts. `min_stake` is in token base units (> 0).
-    /// `resolution_grace_period` is seconds after close time before anyone can call
+    /// `grace_period` is seconds after close time before anyone can call
     /// `cancel_unresolved`.
-    pub fn initialize(
+    pub fn __constructor(
         env: Env,
         admin: Address,
         token: Address,
         min_stake: i128,
-        resolution_grace_period: u64,
+        grace_period: u64,
     ) {
-        market::initialize(env, admin, token, min_stake, resolution_grace_period)
+        market::construct(env, admin, token, min_stake, grace_period)
     }
 
     /// Create a new prediction market (admin only) with 2..=32 outcomes.

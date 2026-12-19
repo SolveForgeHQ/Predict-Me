@@ -5,10 +5,10 @@
 #![cfg(test)]
 
 use crate::storage::{DataKey, STATUS_CANCELLED, STATUS_OPEN};
-use crate::{PredictMeContract, PredictMeContractClient};
+use crate::{PredictMeContract, PredictMeContractArgs, PredictMeContractClient};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Events, Ledger, MockAuth, MockAuthInvoke},
-    token, vec, xdr, Address, Env, IntoVal, String, Vec,
+    token, vec, xdr, Address, Env, IntoVal, String, Symbol, Val, Vec,
 };
 
 const MIN_STAKE: i128 = 1_000_000; // 1 token (6 decimals)
@@ -22,7 +22,6 @@ struct Fixture<'a> {
     contract_id: Address,
     client: PredictMeContractClient<'a>,
     token_client: token::Client<'a>,
-    token_admin_client: token::StellarAssetClient<'a>,
     admin: Address,
     alice: Address,
     bob: Address,
@@ -43,9 +42,11 @@ fn setup<'a>() -> Fixture<'a> {
 
     // Distinct admin address (not the deployer / token_admin).
     let admin = Address::generate(&env);
-    let contract_id = env.register(PredictMeContract, ());
+    let contract_id = env.register(
+        PredictMeContract,
+        PredictMeContractArgs::__constructor(&admin, &token_id, &MIN_STAKE, &GRACE_PERIOD),
+    );
     let client = PredictMeContractClient::new(&env, &contract_id);
-    client.initialize(&admin, &token_id, &MIN_STAKE, &GRACE_PERIOD);
 
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
@@ -61,7 +62,6 @@ fn setup<'a>() -> Fixture<'a> {
         contract_id,
         client,
         token_client,
-        token_admin_client,
         admin,
         alice,
         bob,
@@ -140,7 +140,7 @@ fn market_created_has_criteria(env: &Env, contract_id: &Address, expected_criter
 }
 
 // ---------------------------------------------------------------------------
-// Initialization & configuration
+// Constructor & configuration
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -154,28 +154,61 @@ fn test_initialize_sets_config() {
 }
 
 #[test]
-#[should_panic(expected = "Already initialized")]
-fn test_reject_double_initialize() {
+fn test_no_callable_reinitialize_on_existing_contract() {
     let f = setup();
-    f.client.initialize(
-        &f.admin,
-        &f.token_client.address,
-        &MIN_STAKE,
-        &GRACE_PERIOD,
+    let attacker = Address::generate(&f.env);
+    let fake_token = Address::generate(&f.env);
+    let args: Vec<Val> = vec![
+        &f.env,
+        attacker.into_val(&f.env),
+        fake_token.into_val(&f.env),
+        1i128.into_val(&f.env),
+        0u64.into_val(&f.env),
+    ];
+
+    // Legacy `initialize` entrypoint must not exist.
+    let init_res = f.env.try_invoke_contract::<(), soroban_sdk::Error>(
+        &f.contract_id,
+        &Symbol::new(&f.env, "initialize"),
+        args.clone(),
+    );
+    assert!(init_res.is_err());
+
+    // `__constructor` cannot be invoked after deployment.
+    let ctor_res = f.env.try_invoke_contract::<(), soroban_sdk::Error>(
+        &f.contract_id,
+        &Symbol::new(&f.env, "__constructor"),
+        args,
+    );
+    assert!(ctor_res.is_err());
+
+    // Original config remains intact.
+    assert_eq!(f.client.get_admin(), Some(f.admin));
+    assert_eq!(f.client.get_token(), Some(f.token_client.address));
+    assert_eq!(f.client.get_min_stake(), MIN_STAKE);
+}
+
+#[test]
+#[should_panic(expected = "Minimum stake must be greater than 0")]
+fn test_constructor_rejects_zero_min_stake() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let token = Address::generate(&env);
+    env.register(
+        PredictMeContract,
+        PredictMeContractArgs::__constructor(&admin, &token, &0, &GRACE_PERIOD),
     );
 }
 
 #[test]
 #[should_panic(expected = "Minimum stake must be greater than 0")]
-fn test_reject_zero_min_stake_init() {
+fn test_constructor_rejects_negative_min_stake() {
     let env = Env::default();
-    let id = env.register(PredictMeContract, ());
-    let client = PredictMeContractClient::new(&env, &id);
-    client.initialize(
-        &Address::generate(&env),
-        &Address::generate(&env),
-        &0,
-        &GRACE_PERIOD,
+    let admin = Address::generate(&env);
+    let token = Address::generate(&env);
+    env.register(
+        PredictMeContract,
+        PredictMeContractArgs::__constructor(&admin, &token, &-1, &GRACE_PERIOD),
     );
 }
 
@@ -370,9 +403,11 @@ fn test_reject_non_admin_create() {
     let token_sac = env.register_stellar_asset_contract_v2(token_admin);
     let admin = Address::generate(&env);
     let intruder = Address::generate(&env);
-    let contract_id = env.register(PredictMeContract, ());
+    let contract_id = env.register(
+        PredictMeContract,
+        PredictMeContractArgs::__constructor(&admin, &token_sac.address(), &MIN_STAKE, &GRACE_PERIOD),
+    );
     let client = PredictMeContractClient::new(&env, &contract_id);
-    client.initialize(&admin, &token_sac.address(), &MIN_STAKE, &GRACE_PERIOD);
 
     let q = String::from_str(&env, "Q?");
     let cat = String::from_str(&env, "g");
