@@ -7,6 +7,7 @@ import {
   ExternalLink, RefreshCw, Activity,
 } from "lucide-react";
 import { useChain } from "@/context/ChainContext";
+import StellarComingSoon from "@/components/StellarComingSoon";
 import {
   fetchFeed, formatAmount, relativeTime, txExplorerUrl, feedSentence,
   type FeedItem, type FeedEventType,
@@ -313,18 +314,22 @@ export default function ActivityFeed({
             ))}
           </div>
         ) : !loading && error && items.length === 0 ? (
-          <div className="p-8 flex flex-col items-center text-center gap-3">
-            <Activity size={28} color="#8B93A7" strokeWidth={1.5} />
-            <p className="text-sm" style={{ color: "#FF4D5E" }}>Failed to load activity</p>
-            <p className="text-xs" style={{ color: "#8B93A7" }}>{error}</p>
-            <button
-              onClick={initialLoad}
-              className="flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full"
-              style={{ background: "#FF4D5E22", color: "#FF4D5E" }}
-            >
-              <RefreshCw size={11} /> Retry
-            </button>
-          </div>
+          chain === "stellar" ? (
+            <StellarComingSoon feature="Activity feed" />
+          ) : (
+            <div className="p-8 flex flex-col items-center text-center gap-3">
+              <Activity size={28} color="#8B93A7" strokeWidth={1.5} />
+              <p className="text-sm" style={{ color: "#FF4D5E" }}>Failed to load activity</p>
+              <p className="text-xs" style={{ color: "#8B93A7" }}>{error}</p>
+              <button
+                onClick={initialLoad}
+                className="flex items-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-full"
+                style={{ background: "#FF4D5E22", color: "#FF4D5E" }}
+              >
+                <RefreshCw size={11} /> Retry
+              </button>
+            </div>
+          )
         ) : items.length === 0 ? (
           <div className="p-8 flex flex-col items-center text-center gap-2">
             <Activity size={28} color="#8B93A7" strokeWidth={1.5} />

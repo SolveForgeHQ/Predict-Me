@@ -80,8 +80,9 @@ export default function AdminPage() {
   const [isLoadingOwner, setIsLoadingOwner] = useState(false);
 
   const isAvalanche = chain === "avalanche";
-  const isSonic = false; // Sonic removed from UI
-  const isEvm = isAvalanche;
+  const isSonic = chain === "sonic";
+  const isEvm = isAvalanche || isSonic;
+  const requiresResolutionCriteria = isSonic || chain === "stellar";
 
   // Query contract owner when on an EVM chain (both Avalanche and Sonic have getOwner)
   useEffect(() => {
@@ -648,8 +649,8 @@ export default function AdminPage() {
               />
             </div>
 
-            {/* Resolution criteria (Sonic requires this) */}
-            {isSonic && (
+            {/* Resolution criteria (Sonic & Stellar require this) */}
+            {requiresResolutionCriteria && (
               <div>
                 <label
                   className="block text-xs font-semibold mb-2 uppercase tracking-wider"
@@ -661,7 +662,7 @@ export default function AdminPage() {
                   placeholder="e.g. The market resolves YES if X happens before the close time, as verified by Y source."
                   value={resolutionCriteria}
                   onChange={(e) => setResolutionCriteria(e.target.value)}
-                  required={isSonic}
+                  required={requiresResolutionCriteria}
                   disabled={isPending || isResolving}
                   rows={3}
                   className="w-full rounded-xl py-3 px-4 text-sm outline-none disabled:opacity-50 resize-none"
@@ -675,7 +676,7 @@ export default function AdminPage() {
                   onBlur={(e)  => (e.currentTarget.style.borderColor = "#1E2435")}
                 />
                 <p className="text-[11px] mt-1.5" style={{ color: "#2A3347" }}>
-                  Required on Sonic. Describes how the outcome will be determined, for auditability.
+                  Required on {chainMetadata.shortName}. Describes how the outcome will be determined, for auditability.
                 </p>
               </div>
             )}

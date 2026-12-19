@@ -105,11 +105,14 @@ export default function ChainSwitcher() {
                           className="text-[9px] font-semibold px-1 rounded"
                           style={{ backgroundColor: "rgba(255,255,255,0.07)", color: "#8B93A7" }}
                         >
-                          Testnet
+                          {meta.networkTag}
                         </span>
                       </div>
                       <span className="text-[10px]" style={{ color: "#8B93A7" }}>
-                        {caps?.currencySymbol ?? meta.currency} · Chain {caps?.evmChainId ?? meta.evmChainId}
+                        {caps?.currencySymbol ?? meta.currency}
+                        {(caps?.evmChainId ?? meta.evmChainId) !== undefined
+                          ? ` · Chain ${caps?.evmChainId ?? meta.evmChainId}`
+                          : " · Soroban Testnet"}
                       </span>
                     </div>
                   </div>

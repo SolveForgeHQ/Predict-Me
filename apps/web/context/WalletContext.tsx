@@ -2,8 +2,8 @@
 
 // WalletContext.tsx
 // Unified wallet state for predict-me.
-// EVM chains (Avalanche) use wagmi for account tracking.
-// Sonic support is commented out and can be re-enabled later.
+// EVM chains (Avalanche, Sonic) use wagmi for account tracking.
+// Stellar uses @creit.tech/stellar-wallets-kit via lib/wallet.ts.
 
 import {
   createContext,
@@ -13,8 +13,13 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
-import { loginWithWallet, logoutFromBackend } from "@/lib/auth";
+import { logoutFromBackend } from "@/lib/auth";
 import { useChain, CHAIN_METADATA } from "@/context/ChainContext";
+import {
+  disconnectWallet,
+  getStoredAddress,
+  restoreSession,
+} from "@/lib/wallet";
 import { useAccount, useDisconnect, useSwitchChain } from "wagmi";
 
 type WalletErrorCode =
@@ -47,17 +52,43 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const { switchChainAsync } = useSwitchChain();
   const { disconnectAsync: disconnectEvm } = useDisconnect();
 
+  const [stellarPublicKey, setStellarPublicKey] = useState<string | null>(() =>
+    getStoredAddress()
+  );
   const [error, setError] = useState<WalletContextValue["error"]>(null);
   const [showModal, setShowModal] = useState(false);
 
+  // Hydrate and subscribe to Stellar wallet changes
+  useEffect(() => {
+    const syncStellar = () => setStellarPublicKey(getStoredAddress());
+    window.addEventListener("predict-me:stellar-wallet", syncStellar);
+    window.addEventListener("storage", syncStellar);
+
+    restoreSession()
+      .then((addr) => {
+        if (addr) setStellarPublicKey(addr);
+      })
+      .catch(() => {});
+
+    return () => {
+      window.removeEventListener("predict-me:stellar-wallet", syncStellar);
+      window.removeEventListener("storage", syncStellar);
+    };
+  }, []);
+
   // ── Chain-aware values ──
-  const isEvm = chain === "avalanche";
-  const targetChainName = chain === "avalanche" ? "Avalanche Fuji" : "Stellar Testnet";
-  const expectedEvmChainId = CHAIN_METADATA[chain].evmChainId;
+  const isEvm = chain === "avalanche" || chain === "sonic";
+  const meta = CHAIN_METADATA[chain];
+  const targetChainName =
+    chain === "avalanche" ? meta.name : `${meta.name} ${meta.networkTag}`;
+  const expectedEvmChainId = meta.evmChainId;
 
   const isWrongNetwork = Boolean(
-    isEvm && isEvmConnected && chainId !== undefined &&
-    expectedEvmChainId !== undefined && chainId !== expectedEvmChainId
+    isEvm &&
+      isEvmConnected &&
+      chainId !== undefined &&
+      expectedEvmChainId !== undefined &&
+      chainId !== expectedEvmChainId
   );
 
   const switchNetwork = useCallback(async () => {
@@ -70,14 +101,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, [isEvm, switchChainAsync, expectedEvmChainId]);
 
-  // ── Auto-reconnect on page load ──
-  // WagmiProvider handles this automatically via reconnectOnMount (default true).
-  // No manual reconnect call needed.
+  const publicKey = isEvm ? (evmAddress ?? null) : stellarPublicKey;
+  const connected = isEvm
+    ? Boolean(isEvmConnected && evmAddress)
+    : Boolean(stellarPublicKey);
 
-  const publicKey = isEvm ? (evmAddress ?? null) : null;
-  const connected = isEvm ? Boolean(isEvmConnected && evmAddress) : false;
-
-  // connecting = modal is showing the connecting step
   const connecting = false; // managed by the modal component itself
 
   const connect = useCallback(() => {
@@ -92,12 +120,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
         console.warn("EVM disconnect error:", err);
       }
       await logoutFromBackend().catch(() => {});
+    } else {
+      await disconnectWallet().catch((err) => {
+        console.warn("Stellar disconnect error:", err);
+      });
+      setStellarPublicKey(null);
+      await logoutFromBackend().catch(() => {});
     }
   }, [isEvm, disconnectEvm]);
 
   const clearError = useCallback(() => setError(null), []);
 
-  // Render the modal at the context level so it's available everywhere
   return (
     <WalletContext.Provider
       value={{
@@ -115,13 +148,12 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-      {showModal && (
-        // Lazy-import to avoid SSR issues
+      {showModal &&
         (() => {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
           const ConnectModal = require("@/components/ConnectModal").default as typeof import("@/components/ConnectModal").default;
           return <ConnectModal onClose={() => setShowModal(false)} />;
-        })()
-      )}
+        })()}
     </WalletContext.Provider>
   );
 }

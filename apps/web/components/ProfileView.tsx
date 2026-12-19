@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { User, Trophy, TrendingUp, ExternalLink, RefreshCw, Target } from "lucide-react";
 import { useChain } from "@/context/ChainContext";
+import StellarComingSoon from "@/components/StellarComingSoon";
 import {
   fetchProfile,
   formatProfit,
@@ -314,7 +315,11 @@ export default function ProfileView({ wallet }: Props) {
 
       {/* Stats */}
       {loading && !data ? <SkeletonCard /> : error ? (
-        <ErrorState message={error} onRetry={load} />
+        chain === "stellar" ? (
+          <StellarComingSoon feature="Profile" />
+        ) : (
+          <ErrorState message={error} onRetry={load} />
+        )
       ) : data ? (
         <>
           <StatsHeader data={data} chain={chain} />

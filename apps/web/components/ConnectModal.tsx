@@ -1,18 +1,26 @@
 "use client";
 
 /**
- * ConnectModal — two-step wallet connection flow.
+ * ConnectModal — chain-aware wallet connection flow.
  *
- * Step 1: "Choose network" — two cards (Sonic, Avalanche).
- *         Selecting a card sets the chain in ChainContext.
- * Step 2: Connect using the right wallet for that chain via EIP-6963.
- *         - Avalanche: Core first, MetaMask fallback, install links if neither.
- *         - Sonic: MetaMask first, other supported wallets listed.
+ * Step 1: "Choose network" — lists enabled chains from NEXT_PUBLIC_ENABLED_CHAINS.
+ * Step 2:
+ *   - Stellar: connects via @creit.tech/stellar-wallets-kit (Freighter first,
+ *     Lobstr & xBull options) with install links if no extension is found.
+ *   - Avalanche (when enabled): Core first, MetaMask fallback, install links if neither.
+ *   - Sonic (when enabled): MetaMask / EVM wallets.
  */
 
 import { useState, useEffect } from "react";
-import { useChain, CHAIN_METADATA, SELECTABLE_CHAINS, type SelectableChainId } from "@/context/ChainContext";
+import {
+  useChain,
+  CHAIN_METADATA,
+  SELECTABLE_CHAINS,
+  isChainEnabled,
+  type SelectableChainId,
+} from "@/context/ChainContext";
 import { useWallet } from "@/context/WalletContext";
+import { connectWallet as connectStellarWallet, WalletError } from "@/lib/wallet";
 import {
   discoverProviders,
   WALLET_RDNS,
@@ -21,10 +29,18 @@ import {
 import { useConnect, type Connector } from "wagmi";
 import { useConnectModal } from "@rainbow-me/rainbowkit";
 import { avalancheFuji } from "viem/chains";
+import { sonicTestnet } from "@predict-me/core";
 import { X, Loader2, ExternalLink, AlertCircle, ArrowLeft, Wallet } from "lucide-react";
 
-// Minimal chain params for wallet_addEthereumChain
-const CHAIN_PARAMS: Record<string, { chainId: string; chainName: string; rpcUrls: string[]; nativeCurrency: { name: string; symbol: string; decimals: number } }> = {
+const CHAIN_PARAMS: Record<
+  string,
+  {
+    chainId: string;
+    chainName: string;
+    rpcUrls: string[];
+    nativeCurrency: { name: string; symbol: string; decimals: number };
+  }
+> = {
   avalanche: {
     chainId: "0xA869", // 43113 hex
     chainName: "Avalanche Fuji Testnet",
@@ -71,17 +87,50 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
   const [providers, setProviders] = useState<EIP6963AnnounceProviderEvent[]>([]);
   const [connectingWallet, setConnectingWallet] = useState<string>("");
 
-  // Discover providers once on mount
-  useEffect(() => {
-    discoverProviders().then(setProviders);
-  }, []);
+  const avalancheEnabled = isChainEnabled("avalanche");
 
-  // Close on Escape
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    if (avalancheEnabled || isChainEnabled("sonic")) {
+      discoverProviders().then(setProviders);
+    }
+  }, [avalancheEnabled]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [onClose]);
+
+  const connectStellar = async () => {
+    setStep("connecting");
+    setError("");
+    setConnectingWallet("stellar");
+
+    try {
+      await connectStellarWallet();
+      onClose();
+    } catch (err) {
+      if (err instanceof WalletError) {
+        if (err.code === "NOT_INSTALLED") {
+          setStep("wallet-not-found");
+          return;
+        }
+        setError(err.message);
+      } else {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes("not installed") || msg.toLowerCase().includes("not found")) {
+          setStep("wallet-not-found");
+          return;
+        }
+        setError(msg);
+      }
+      setStep("wallet-error");
+    } finally {
+      setConnectingWallet("");
+    }
+  };
 
   const connectWithRdns = async (id: SelectableChainId, targetRdns: string) => {
     setStep("connecting");
@@ -95,20 +144,24 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         return;
       }
 
-      // Connect through Wagmi so useAccount() / WalletContext updates immediately.
       await connectAsync({
         connector,
-        chainId: id === "avalanche" ? avalancheFuji.id : undefined,
+        chainId:
+          id === "avalanche"
+            ? avalancheFuji.id
+            : id === "sonic"
+            ? sonicTestnet.id
+            : undefined,
       });
 
-      // Ensure the wallet switches to the selected chain if needed.
       try {
         await switchNetwork();
       } catch {
         try {
-          const announce = providers.find((p) => p.info.rdns === targetRdns)
-            ?? (await discoverProviders()).find((p) => p.info.rdns === targetRdns);
-          if (announce) {
+          const announce =
+            providers.find((p) => p.info.rdns === targetRdns) ??
+            (await discoverProviders()).find((p) => p.info.rdns === targetRdns);
+          if (announce && CHAIN_PARAMS[id]) {
             const params = CHAIN_PARAMS[id];
             await announce.provider.request({
               method: "wallet_switchEthereumChain",
@@ -160,16 +213,24 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
     setSelectedChain(id);
     setError("");
 
+    if (id === "stellar") {
+      await connectStellar();
+      return;
+    }
+
     const installed = await discoverProviders();
     setProviders(installed);
 
-    const hasCore = installed.some((p) => p.info.rdns === WALLET_RDNS.core);
-    const hasMetaMask = installed.some((p) => p.info.rdns === WALLET_RDNS.metamask)
-      || Boolean(typeof window !== "undefined" && (window as { ethereum?: { isMetaMask?: boolean } }).ethereum?.isMetaMask);
+    const hasMetaMask =
+      installed.some((p) => p.info.rdns === WALLET_RDNS.metamask) ||
+      Boolean(
+        typeof window !== "undefined" &&
+          (window as { ethereum?: { isMetaMask?: boolean } }).ethereum?.isMetaMask
+      );
 
-    if (id === "avalanche") {
-      // If both Core and MetaMask are available, let the user choose rather than
-      // silently preferring Core over MetaMask.
+    // Avalanche (Core and MetaMask) routing is only active when Avalanche is enabled.
+    if (avalancheEnabled && id === "avalanche") {
+      const hasCore = installed.some((p) => p.info.rdns === WALLET_RDNS.core);
       if (hasCore && hasMetaMask) {
         setStep("choose-wallet");
         return;
@@ -182,7 +243,6 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         await connectWithRdns(id, WALLET_RDNS.core);
         return;
       }
-      // Fallback: if RainbowKit modal is available, show wallet chooser with More Wallets option.
       if (openConnectModal) {
         setStep("choose-wallet");
         return;
@@ -193,6 +253,10 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
 
     if (hasMetaMask) {
       await connectWithRdns(id, WALLET_RDNS.metamask);
+      return;
+    }
+    if (openConnectModal) {
+      setStep("choose-wallet");
       return;
     }
     setStep("wallet-not-found");
@@ -218,7 +282,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid #1E2435" }}>
           <div className="flex items-center gap-2">
-            {step !== "choose-network" && step !== "wallet-not-found" && (
+            {step !== "choose-network" && (
               <button
                 onClick={() => setStep("choose-network")}
                 className="p-1 rounded-lg transition-colors hover:bg-[#1E2435]"
@@ -272,7 +336,6 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                       e.currentTarget.style.backgroundColor = "#161B26";
                     }}
                   >
-                    {/* Icon dot */}
                     <div
                       className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
                       style={{ backgroundColor: m.badgeBg, border: `1px solid ${m.borderColor}` }}
@@ -282,7 +345,6 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                         style={{ backgroundColor: m.color, boxShadow: `0 0 10px ${m.color}` }}
                       />
                     </div>
-                    {/* Name + currency */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-bold" style={{ color: "#F2F4F7" }}>
@@ -292,11 +354,12 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                           className="text-[9px] font-semibold px-1.5 py-0.5 rounded"
                           style={{ backgroundColor: "rgba(255,255,255,0.08)", color: "#8B93A7" }}
                         >
-                          Testnet
+                          {m.networkTag}
                         </span>
                       </div>
                       <span className="text-xs" style={{ color: "#8B93A7" }}>
-                        {m.capabilities?.currencySymbol ?? m.currency} · Chain {m.evmChainId}
+                        {m.capabilities?.currencySymbol ?? m.currency}
+                        {m.evmChainId !== undefined ? ` · Chain ${m.evmChainId}` : " · Soroban Testnet"}
                       </span>
                     </div>
                     <ArrowLeft size={16} className="rotate-180 opacity-30 group-hover:opacity-60" style={{ color: m.color }} />
@@ -306,7 +369,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {/* ── Step 1.5: Choose wallet ── */}
+          {/* ── Step 1.5: Choose wallet (EVM) ── */}
           {step === "choose-wallet" && selectedChain && (
             <div className="flex flex-col gap-3">
               <p className="text-xs mb-1" style={{ color: "#8B93A7" }}>
@@ -329,7 +392,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                 </div>
               </button>
 
-              {providers.some((p) => p.info.rdns === WALLET_RDNS.core) && (
+              {avalancheEnabled && selectedChain === "avalanche" && providers.some((p) => p.info.rdns === WALLET_RDNS.core) && (
                 <button
                   onClick={() => connectWithRdns(selectedChain, WALLET_RDNS.core)}
                   className="w-full flex items-center gap-3 p-3.5 rounded-xl transition-all text-left"
@@ -366,14 +429,19 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
           {/* ── Step 2a: Connecting ── */}
           {step === "connecting" && (
             <div className="flex flex-col items-center text-center gap-4 py-6">
-              <Loader2 size={32} className="animate-spin" style={{ color: meta?.color ?? "#8B5CF6" }} />
+              <Loader2 size={32} className="animate-spin" style={{ color: meta?.color ?? "#00D084" }} />
               <div>
                 <p className="text-sm font-semibold mb-1" style={{ color: "#F2F4F7" }}>
-                  {connectingWallet === WALLET_RDNS.core ? "Opening Core wallet…" : "Opening MetaMask…"}
+                  {connectingWallet === "stellar"
+                    ? "Opening Stellar wallet selector…"
+                    : connectingWallet === WALLET_RDNS.core
+                    ? "Opening Core wallet…"
+                    : "Opening MetaMask…"}
                 </p>
                 <p className="text-xs" style={{ color: "#8B93A7" }}>
-                  Approve the connection request in your wallet extension.
-                  You&apos;ll be asked to switch to {meta?.name ?? "the selected network"} next.
+                  {connectingWallet === "stellar"
+                    ? "Choose Freighter, Lobstr, or xBull and approve the connection request."
+                    : `Approve the connection request in your wallet extension. You'll be asked to switch to ${meta?.name ?? "the selected network"} next.`}
                 </p>
               </div>
             </div>
@@ -393,7 +461,9 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="flex gap-2">
                 <button
-                  onClick={() => setStep("choose-network")}
+                  onClick={() =>
+                    selectedChain === "stellar" ? connectStellar() : setStep("choose-network")
+                  }
                   className="flex-1 py-2.5 rounded-xl text-sm font-bold transition-all"
                   style={{ backgroundColor: "#1E2435", color: "#F2F4F7" }}
                 >
@@ -415,7 +485,9 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-3">
                 <p className="text-sm" style={{ color: "#F2F4F7" }}>
-                  {selectedChain === "avalanche"
+                  {selectedChain === "stellar"
+                    ? "No Stellar wallet extension was detected."
+                    : avalancheEnabled && selectedChain === "avalanche"
                     ? "Neither Core nor MetaMask was detected."
                     : "MetaMask was not detected."}
                 </p>
@@ -424,48 +496,111 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
                 </p>
               </div>
 
-              {/* Install links */}
               <div className="flex flex-col gap-2.5">
-                {selectedChain === "avalanche" && (
-                  <a
-                    href="https://core.app"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
-                    style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
-                  >
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: "rgba(232, 65, 66, 0.15)" }}
+                {selectedChain === "stellar" ? (
+                  <>
+                    <a
+                      href="https://www.freighter.app/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
+                      style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
                     >
-                      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#E84142" }} />
-                    </div>
-                    <div className="flex-1">
-                      <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>Core Wallet</p>
-                      <p className="text-xs" style={{ color: "#8B93A7" }}>Recommended for Avalanche</p>
-                    </div>
-                    <ExternalLink size={14} style={{ color: "#8B93A7" }} />
-                  </a>
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: "rgba(0, 208, 132, 0.15)" }}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#00D084" }} />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>Freighter</p>
+                        <p className="text-xs" style={{ color: "#8B93A7" }}>Recommended for Stellar Testnet</p>
+                      </div>
+                      <ExternalLink size={14} style={{ color: "#8B93A7" }} />
+                    </a>
+                    <a
+                      href="https://lobstr.co/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
+                      style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: "rgba(59, 130, 246, 0.15)" }}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#3B82F6" }} />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>LOBSTR</p>
+                        <p className="text-xs" style={{ color: "#8B93A7" }}>Stellar wallet extension &amp; signer</p>
+                      </div>
+                      <ExternalLink size={14} style={{ color: "#8B93A7" }} />
+                    </a>
+                    <a
+                      href="https://xbull.app/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
+                      style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: "rgba(139, 92, 246, 0.15)" }}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#8B5CF6" }} />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>xBull</p>
+                        <p className="text-xs" style={{ color: "#8B93A7" }}>Multi-platform Stellar wallet</p>
+                      </div>
+                      <ExternalLink size={14} style={{ color: "#8B93A7" }} />
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    {avalancheEnabled && selectedChain === "avalanche" && (
+                      <a
+                        href="https://core.app"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
+                        style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+                      >
+                        <div
+                          className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: "rgba(232, 65, 66, 0.15)" }}
+                        >
+                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#E84142" }} />
+                        </div>
+                        <div className="flex-1">
+                          <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>Core Wallet</p>
+                          <p className="text-xs" style={{ color: "#8B93A7" }}>Recommended for Avalanche</p>
+                        </div>
+                        <ExternalLink size={14} style={{ color: "#8B93A7" }} />
+                      </a>
+                    )}
+                    <a
+                      href="https://metamask.io/download/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
+                      style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
+                    >
+                      <div
+                        className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: "rgba(255, 165, 0, 0.15)" }}
+                      >
+                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#FFA500" }} />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>MetaMask</p>
+                        <p className="text-xs" style={{ color: "#8B93A7" }}>Works on all EVM chains</p>
+                      </div>
+                      <ExternalLink size={14} style={{ color: "#8B93A7" }} />
+                    </a>
+                  </>
                 )}
-                <a
-                  href="https://metamask.io/download/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-3 p-3.5 rounded-xl transition-all"
-                  style={{ backgroundColor: "#161B26", border: "1px solid #1E2435" }}
-                >
-                  <div
-                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
-                    style={{ backgroundColor: "rgba(255, 165, 0, 0.15)" }}
-                  >
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: "#FFA500" }} />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-bold" style={{ color: "#F2F4F7" }}>MetaMask</p>
-                    <p className="text-xs" style={{ color: "#8B93A7" }}>Works on all EVM chains</p>
-                  </div>
-                  <ExternalLink size={14} style={{ color: "#8B93A7" }} />
-                </a>
               </div>
 
               <button

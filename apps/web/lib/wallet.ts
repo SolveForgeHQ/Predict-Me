@@ -102,6 +102,7 @@ export function initKit(): void {
   StellarWalletsKit.on(KitEventType.DISCONNECT, () => {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(WALLET_ID_KEY);
+    window.dispatchEvent(new Event("predict-me:stellar-wallet"));
   });
 }
 
@@ -176,6 +177,7 @@ export async function connectWallet(): Promise<string> {
 
   // Persist for session restore on reload
   localStorage.setItem(STORAGE_KEY, address);
+  window.dispatchEvent(new Event("predict-me:stellar-wallet"));
   return address;
 }
 
@@ -191,6 +193,9 @@ export async function disconnectWallet(): Promise<void> {
   }
   localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(WALLET_ID_KEY);
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("predict-me:stellar-wallet"));
+  }
 }
 
 /**
@@ -225,12 +230,14 @@ export async function restoreSession(): Promise<string | null> {
     }
     const { address } = await walletBreaker.call(() => StellarWalletsKit.getAddress());
     if (address && address === stored) {
+      window.dispatchEvent(new Event("predict-me:stellar-wallet"));
       return address;
     }
   } catch {
     // No active session or circuit open — silently clear storage
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(WALLET_ID_KEY);
+    window.dispatchEvent(new Event("predict-me:stellar-wallet"));
   }
   return null;
 }

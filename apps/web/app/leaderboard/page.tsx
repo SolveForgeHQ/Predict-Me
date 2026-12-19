@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Trophy, Medal, ExternalLink, RefreshCw, Info } from "lucide-react";
 import { useChain } from "@/context/ChainContext";
 import { useWallet } from "@/context/WalletContext";
+import StellarComingSoon from "@/components/StellarComingSoon";
 import {
   fetchLeaderboard,
   fetchWalletStats,
@@ -359,9 +360,15 @@ export default function LeaderboardPage() {
         {loading ? (
           <SkeletonList />
         ) : error ? (
-          <div className="p-4">
-            <ErrorState message={error} onRetry={load} />
-          </div>
+          chain === "stellar" ? (
+            <div className="p-4">
+              <StellarComingSoon feature="Leaderboard" />
+            </div>
+          ) : (
+            <div className="p-4">
+              <ErrorState message={error} onRetry={load} />
+            </div>
+          )
         ) : !leaderboard || leaderboard.rows.length === 0 ? (
           <div className="p-4">
             <EmptyState />

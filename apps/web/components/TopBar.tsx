@@ -4,8 +4,15 @@ import Link from "next/link";
 import { useRef, useState, useEffect } from "react";
 import { useWallet } from "@/context/WalletContext";
 import { truncateAddress } from "@/lib/wallet";
-import { LogOut, Copy, Check, Loader2, ExternalLink, Shield, User } from "lucide-react";
-import { useChain, CHAIN_METADATA, SELECTABLE_CHAINS } from "@/context/ChainContext";
+import { LogOut, Copy, Check, Loader2, ExternalLink, Shield, User, Coins } from "lucide-react";
+import {
+  useChain,
+  CHAIN_METADATA,
+  SELECTABLE_CHAINS,
+  getAccountExplorerUrl,
+  getFriendbotUrl,
+} from "@/context/ChainContext";
+import ChainSwitcher from "@/components/ChainSwitcher";
 
 function formatAddress(address: string): string {
   if (address.startsWith("0x")) {
@@ -35,8 +42,8 @@ export default function TopBar() {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const isAvalanche = chain === "avalanche";
-  const isSonic = false; // Sonic removed from UI
-  const isEvm = isAvalanche;
+  const isSonic = chain === "sonic";
+  const isEvm = isAvalanche || isSonic;
 
   // Check if connected address is admin/owner
   useEffect(() => {
@@ -141,7 +148,8 @@ export default function TopBar() {
               </Link>
             )}
 
-            {/* Wallet button area — chain selection is in the Connect modal */}
+            {/* Chain Switcher */}
+            <ChainSwitcher />
 
             {/* Wallet button area */}
             <div className="relative" ref={dropdownRef}>
@@ -267,7 +275,7 @@ export default function TopBar() {
                 {/* View on explorer */}
                 {publicKey && (
                   <a
-                    href={`${chainMetadata.explorerBaseUrl}/address/${publicKey}`}
+                    href={getAccountExplorerUrl(chain, publicKey)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => setDropdownOpen(false)}
@@ -277,7 +285,24 @@ export default function TopBar() {
                     onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                   >
                     <ExternalLink size={14} />
-                    View on {chainMetadata.shortName}Scan
+                    View on {chainMetadata.explorerLabel}
+                  </a>
+                )}
+
+                {/* Get test XLM via Friendbot (Stellar) */}
+                {chain === "stellar" && publicKey && (
+                  <a
+                    href={getFriendbotUrl(publicKey)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setDropdownOpen(false)}
+                    className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm transition-colors text-left"
+                    style={{ color: "#00D084" }}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#1E2435")}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+                  >
+                    <Coins size={14} />
+                    Get test XLM
                   </a>
                 )}
 

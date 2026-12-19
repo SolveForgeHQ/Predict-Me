@@ -5,7 +5,7 @@ import { Market } from "@/lib/markets";
 import { outcomeColor } from "@/lib/types";
 import { useWallet } from "@/context/WalletContext";
 import { useToast } from "@/context/ToastContext";
-import { useChain } from "@/context/ChainContext";
+import { useChain, getFriendbotUrl } from "@/context/ChainContext";
 import StatusBanner from "@/components/StatusBanner";
 import { parseTransactionError } from "@/lib/errors";
 import { Wallet, Loader2 } from "lucide-react";
@@ -247,17 +247,29 @@ export default function TradePanel({ market }: Props) {
           </button>
         )}
 
-        {/* Gas faucet link */}
-        {chainMetadata.faucetUrl && (
+        {/* Faucet link */}
+        {chain === "stellar" ? (
           <a
-            href={chainMetadata.faucetUrl}
+            href={getFriendbotUrl(publicKey)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-[11px] flex items-center justify-center gap-1 transition-opacity hover:opacity-70"
-            style={{ color: "#8B93A7" }}
+            style={{ color: "#00D084" }}
           >
-            Get {currency} gas tokens from faucet
+            Get test XLM (Friendbot)
           </a>
+        ) : (
+          chainMetadata.faucetUrl && (
+            <a
+              href={chainMetadata.faucetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[11px] flex items-center justify-center gap-1 transition-opacity hover:opacity-70"
+              style={{ color: "#8B93A7" }}
+            >
+              Get {currency} gas tokens from faucet
+            </a>
+          )
         )}
       </div>
     </div>

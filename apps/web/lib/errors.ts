@@ -5,7 +5,7 @@
  */
 
 export interface ErrorFormatOptions {
-  chain?: "avalanche" | "stellar";
+  chain?: "avalanche" | "stellar" | "sonic";
   currency?: string;
   action?: "trade" | "create" | "resolve" | "claim";
 }
@@ -18,7 +18,7 @@ export function parseTransactionError(
 
   const {
     chain = "avalanche",
-    currency = chain === "stellar" ? "XLM" : "AVAX",
+    currency = chain === "stellar" ? "XLM" : chain === "sonic" ? "USDC" : "AVAX",
     action,
   } = options;
   const raw = err instanceof Error ? err.message : String(err);
@@ -50,6 +50,8 @@ export function parseTransactionError(
   ) {
     const networkName = chain === "avalanche"
       ? "Avalanche Fuji (Chain ID 43113)"
+      : chain === "sonic"
+      ? "Sonic Testnet (Chain ID 14601)"
       : "Stellar Testnet";
     return `Wrong network selected in wallet. Please switch your wallet to ${networkName}.`;
   }
@@ -88,7 +90,8 @@ export function parseTransactionError(
     raw.includes("onlyOwner")
   ) {
     const act = action === "create" ? "create markets" : action === "resolve" ? "resolve markets" : "perform this action";
-    return `Access restricted: Only the contract owner can ${act} on ${chain === "avalanche" ? "Avalanche" : "Stellar"}.`;
+    const chainLabel = chain === "avalanche" ? "Avalanche" : chain === "sonic" ? "Sonic" : "Stellar";
+    return `Access restricted: Only the contract owner can ${act} on ${chainLabel}.`;
   }
 
   // 5. Market Custom Errors
@@ -105,7 +108,8 @@ export function parseTransactionError(
 
   // 6. Wallet Connection Requirements
   if (raw.includes("WalletClient is required") || raw.includes("Caller address / account is required")) {
-    return `Please connect your ${chain === "avalanche" ? "Avalanche" : "Stellar"} wallet to continue.`;
+    const chainLabel = chain === "avalanche" ? "Avalanche" : chain === "sonic" ? "Sonic" : "Stellar";
+    return `Please connect your ${chainLabel} wallet to continue.`;
   }
   if (raw.includes("not configured")) return raw;
 
