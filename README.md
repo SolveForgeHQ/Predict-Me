@@ -15,12 +15,13 @@ A multi-chain pari-mutuel prediction market dApp on EVM testnets. Markets are cr
 | **Avalanche Market** (`PredictionMarket.sol`) | Avalanche Fuji (`43113`) | `0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa` | [Snowtrace](https://testnet.snowtrace.io/address/0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa) |
 | **Sonic Market** (`PredictionMarketERC20.sol`) | Sonic Testnet (`14601`) | `0x25D035CB295d94A073107aAB9Ac86a3655a5614E` | [SonicScan](https://testnet.sonicscan.org/address/0x25D035CB295d94A073107aAB9Ac86a3655a5614E) |
 | **Sonic Token** (`MockERC20` / mUSDC, 6 decimals) | Sonic Testnet (`14601`) | `0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02` | [SonicScan](https://testnet.sonicscan.org/address/0x96Ef7Fb36E31445920EFC305Cc0D9C0288af7D02) |
+| **Stellar Market** (`PredictMeContract`, Soroban) | Stellar Testnet | `CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ` | [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ) |
 
 ### Supported Chains
 
 - **Avalanche Fuji** — Live in UI and backend indexer (native `AVAX`).
 - **Sonic Testnet** — Contracts deployed and indexed in backend (`mUSDC` test token); UI chain selector currently shows Avalanche Fuji while real USDC integration is pending.
-- **Stellar (Soroban)** — Not selectable in the app; legacy Rust contract code remains in [`blockchain/stellar/`](blockchain/stellar/) as paused work (see [`docs/stellar.md`](docs/stellar.md)).
+- **Stellar (Soroban)** — Upgraded for Stellar Hacks: Full Orbit and deployed/smoke-tested on Stellar Testnet (`CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ`, native XLM SAC staking; see [`docs/full-orbit.md`](docs/full-orbit.md)); frontend/backend re-integration is in progress.
 
 ---
 
@@ -125,4 +126,5 @@ cd blockchain/sonic/contracts && forge test -vv
 - [`docs/sonic.md`](docs/sonic.md) — Sonic Testnet contract deployment guide
 - [`docs/leaderboard.md`](docs/leaderboard.md) — Leaderboard math, seasons, and API spec
 - [`docs/quests.md`](docs/quests.md) — Quests engine, qualifying rules, and API spec
-- [`docs/stellar.md`](docs/stellar.md) — Legacy Stellar Soroban reference (paused work)
+- [`docs/full-orbit.md`](docs/full-orbit.md) — Stellar Hacks: Full Orbit component log, deployment, and smoke-test tx hashes
+- [`docs/stellar.md`](docs/stellar.md) — Legacy Stellar Soroban reference (pre-Full Orbit)
