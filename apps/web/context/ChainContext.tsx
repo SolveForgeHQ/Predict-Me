@@ -255,9 +255,18 @@ export function ChainProvider({ children }: { children: ReactNode }) {
     }
 
     return new StellarMarketClient({
-      contractId: process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID ?? "",
-      rpcUrl: process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org",
-      networkPassphrase: STELLAR_NETWORK_PASSPHRASE,
+      contractId:
+        process.env.NEXT_PUBLIC_STELLAR_CONTRACT_ID ??
+        process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID ??
+        "",
+      rpcUrl:
+        process.env.NEXT_PUBLIC_STELLAR_RPC_URL ??
+        process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ??
+        "https://soroban-testnet.stellar.org",
+      networkPassphrase:
+        process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE ??
+        STELLAR_NETWORK_PASSPHRASE,
+      tokenId: process.env.NEXT_PUBLIC_STELLAR_TOKEN_ID ?? "",
       defaultCallerPublicKey: stellarPublicKey ?? undefined,
       signTransaction: async (xdrString: string) => signTransaction(xdrString),
     });
