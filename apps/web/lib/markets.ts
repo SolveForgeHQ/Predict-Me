@@ -70,12 +70,15 @@ export function getMarket(id: string): Market | undefined {
   return MARKETS.find((m) => m.id === id);
 }
 
-export function formatPool(amount: number): string {
-  if (amount >= 1_000_000) return `$${(amount / 1_000_000).toFixed(2)}M`;
-  if (amount >= 1_000) return `$${(amount / 1_000).toFixed(1)}k`;
-  if (amount >= 1) return `$${amount.toFixed(2)}`;
-  if (amount > 0) return `$${amount.toFixed(4)}`;
-  return `$0`;
+export function formatPool(amount: number, currencySymbol?: string): string {
+  let formatted: string;
+  if (amount >= 1_000_000) formatted = `${(amount / 1_000_000).toFixed(2)}M`;
+  else if (amount >= 1_000) formatted = `${(amount / 1_000).toFixed(1)}k`;
+  else if (amount >= 1) formatted = `${amount.toFixed(2)}`;
+  else if (amount > 0) formatted = `${amount.toFixed(4)}`;
+  else formatted = `0`;
+
+  return currencySymbol ? `${formatted} ${currencySymbol}` : `$${formatted}`;
 }
 
 export function timeRemaining(endsAt: string): string {
@@ -110,7 +113,9 @@ export function mapBackendMarket(m: any): Market {
   const total = pools ? pools.reduce((a, b) => a + b, 0) : Number(m.totalPool ?? 0);
   let status: MarketStatus = "open";
   let resolvedOutcomeIndex: number | undefined = typeof m.resolvedOutcomeIndex === "number" ? m.resolvedOutcomeIndex : undefined;
-  if (m.status === "resolved" || m.status === "resolved_yes" || m.status === "resolved_no") {
+  if (m.status === "cancelled") {
+    status = "cancelled";
+  } else if (m.status === "resolved" || m.status === "resolved_yes" || m.status === "resolved_no") {
     if (resolvedOutcomeIndex === undefined) {
       if (m.status === "resolved_yes") resolvedOutcomeIndex = 0;
       else if (m.status === "resolved_no") resolvedOutcomeIndex = 1;
@@ -135,16 +140,78 @@ export function mapBackendMarket(m: any): Market {
     endsAt: typeof m.endTime === "number" ? new Date(m.endTime).toISOString() : String(m.endTime ?? new Date().toISOString()),
     status,
     category: String(m.category ?? "General"),
+    resolutionCriteria: m.resolutionCriteria ? String(m.resolutionCriteria) : undefined,
     resolvedOutcomeIndex,
     ...(m.chain ? { chain: String(m.chain) } : {}),
   } as any);
+}
+
+/** Map a core @predict-me/types Market (from StellarMarketClient) to frontend Market. */
+export function mapCoreMarket(m: import("@predict-me/types").Market, chainName = "stellar"): Market {
+  const outcomes = m.outcomes.length >= 2 ? m.outcomes : ["YES", "NO"];
+  const pools = m.pools.length === outcomes.length ? m.pools : outcomes.map(() => 0);
+  const totalPool = m.totalPool ?? pools.reduce((a, b) => a + b, 0);
+  let status: MarketStatus = "open";
+  if (m.status === "cancelled") {
+    status = "cancelled";
+  } else if (m.status === "resolved") {
+    status =
+      outcomes.length === 2
+        ? m.resolvedOutcomeIndex === 0
+          ? "resolved_yes"
+          : "resolved_no"
+        : "resolved";
+  }
+  return withPercents({
+    id: String(m.id),
+    chain: chainName,
+    question: m.question,
+    outcomes,
+    outcomePools: pools,
+    totalPool,
+    endsAt: new Date(m.endTime).toISOString(),
+    status,
+    category: m.category ?? "General",
+    resolutionCriteria: m.resolutionCriteria,
+    resolvedOutcomeIndex: m.resolvedOutcomeIndex,
+  });
 }
 
 /**
  * Loads all markets and reports data source (backend, direct chain, or fallback).
  */
 export async function loadMarketsWithSource(chain?: string): Promise<MarketLoadResult> {
-  // 1. Primary: Backend GET /markets (chain-aware)
+  // When Stellar is selected, read directly from the deployed Soroban contract
+  // via StellarMarketClient (simulation only, no signing).
+  if (chain === "stellar") {
+    try {
+      const { StellarMarketClient } = await import("@predict-me/core");
+      const stellarClient = new StellarMarketClient({
+        contractId:
+          process.env.NEXT_PUBLIC_STELLAR_CONTRACT_ID ??
+          process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID ??
+          "",
+        rpcUrl:
+          process.env.NEXT_PUBLIC_STELLAR_RPC_URL ??
+          process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ??
+          "https://soroban-testnet.stellar.org",
+        networkPassphrase:
+          process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE ??
+          "Test SDF Network ; September 2015",
+        tokenId: process.env.NEXT_PUBLIC_STELLAR_TOKEN_ID ?? "",
+      });
+      const onChainMarkets = await stellarClient.listMarkets();
+      return {
+        markets: onChainMarkets.map((m) => mapCoreMarket(m, "stellar")),
+        source: "chain",
+      };
+    } catch (chainErr) {
+      console.warn("Direct Stellar contract fetch failed:", chainErr);
+      return { markets: [], source: "fallback" };
+    }
+  }
+
+  // 1. Primary for EVM chains: Backend GET /markets (chain-aware)
   try {
     const { apiFetch } = await import("@/lib/api");
     const path = chain ? `/markets?chain=${encodeURIComponent(chain)}` : "/markets";
@@ -153,23 +220,9 @@ export async function loadMarketsWithSource(chain?: string): Promise<MarketLoadR
       return { markets: data.markets.map(mapBackendMarket), source: "backend" };
     }
   } catch (err) {
-    console.warn("Backend GET /markets failed, falling back to direct chain call:", err);
+    console.warn("Backend GET /markets failed:", err);
   }
 
-  // 2. Secondary: Read directly from the Stellar contract (legacy fallback)
-  if (!chain || chain === "stellar") {
-    try {
-      const { fetchMarkets } = await import("@/lib/contract");
-      const onChainMarkets = await fetchMarkets();
-      if (onChainMarkets && onChainMarkets.length > 0) {
-        return { markets: onChainMarkets, source: "chain" };
-      }
-    } catch (chainErr) {
-      console.warn("Direct contract fetch failed:", chainErr);
-    }
-  }
-
-  // 3. Return empty
   return { markets: [], source: "fallback" };
 }
 

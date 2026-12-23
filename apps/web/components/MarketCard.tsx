@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Clock, Flame } from "lucide-react";
+import { Clock, Flame, XCircle } from "lucide-react";
 import { Market, formatPool, timeRemaining } from "@/lib/markets";
 import { outcomeColor, winningLabel } from "@/lib/types";
 
@@ -19,9 +19,8 @@ function getLabel(market: Market): { Icon: React.ElementType; text: string; colo
   const diff = new Date(market.endsAt).getTime() - Date.now();
   const hours = diff / (1000 * 60 * 60);
   const isPastClose = diff <= 0;
-  const isCancelled = (market as any).status === "cancelled";
 
-  if (isCancelled) return { Icon: Clock, text: "Cancelled", color: "#F59E0B" };
+  if (market.status === "cancelled") return { Icon: XCircle, text: "Cancelled", color: "#F59E0B" };
   if (isPastClose && market.status === "open") return { Icon: Clock, text: "Closed", color: "#8B93A7" };
   if (diff > 0 && hours <= 24) return { Icon: Clock, text: "Closing soon", color: "#F59E0B" };
   if (market.totalPool >= 200_000) return { Icon: Flame, text: "Trending", color: "#FF4D5E" };
@@ -52,7 +51,15 @@ export default function MarketCard({ market }: Props) {
             {market.category}
           </span>
 
-          {market.status !== "open" ? (
+          {market.status === "cancelled" ? (
+            <span
+              className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full"
+              style={{ backgroundColor: "rgba(245, 158, 11, 0.15)", color: "#F59E0B" }}
+            >
+              <XCircle size={10} strokeWidth={2.5} />
+              Cancelled
+            </span>
+          ) : market.status !== "open" ? (
             <span
               className="text-xs font-semibold px-2.5 py-0.5 rounded-full"
               style={{
@@ -73,13 +80,24 @@ export default function MarketCard({ market }: Props) {
           ) : null}
         </div>
 
-        {/* Question */}
-        <p
-          className="text-sm sm:text-[15px] font-bold leading-snug flex-1"
-          style={{ color: "#F2F4F7" }}
-        >
-          {market.question}
-        </p>
+        {/* Question & Resolution Criteria */}
+        <div className="flex-1 flex flex-col gap-1.5">
+          <p
+            className="text-sm sm:text-[15px] font-bold leading-snug"
+            style={{ color: "#F2F4F7" }}
+          >
+            {market.question}
+          </p>
+          {market.resolutionCriteria && (
+            <p
+              className="text-[11px] leading-snug line-clamp-2"
+              style={{ color: "#8B93A7" }}
+              title={market.resolutionCriteria}
+            >
+              {market.resolutionCriteria}
+            </p>
+          )}
+        </div>
 
         {/* Outcome bar — N segments, never breaks layout */}
         <div>
@@ -127,7 +145,7 @@ export default function MarketCard({ market }: Props) {
           <span>
             Pool:{" "}
             <span className="font-semibold" style={{ color: "#F2F4F7" }}>
-              {formatPool(market.totalPool)}
+              {formatPool(market.totalPool, market.chain === "stellar" ? "XLM" : market.chain === "sonic" ? "USDC" : undefined)}
             </span>
           </span>
           <span>{timeRemaining(market.endsAt)}</span>

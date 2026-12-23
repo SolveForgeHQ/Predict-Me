@@ -21,10 +21,8 @@ export default function MarketsPage() {
     setIsLoading(true);
     try {
       const res = await loadMarketsWithSource(chain);
-      if (res.markets && res.markets.length > 0) {
-        setMarkets(res.markets);
-        setSource(res.source);
-      }
+      setMarkets(res.markets);
+      setSource(res.source);
     } catch (err) {
       console.warn("Failed to load markets:", err);
     } finally {
@@ -75,8 +73,8 @@ export default function MarketsPage() {
         </div>
       </div>
 
-      {/* Backend unreachable fallback banner */}
-      {source === "chain" && (
+      {/* Backend unreachable fallback banner (EVM only — Stellar reads directly from Soroban RPC) */}
+      {source === "chain" && chain !== "stellar" && (
         <StatusBanner variant="backend_offline" />
       )}
 

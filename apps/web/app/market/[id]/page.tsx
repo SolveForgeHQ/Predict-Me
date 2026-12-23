@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { getMarket, formatPool, timeRemaining, loadMarketsWithSource, mapBackendMarket, type Market } from "@/lib/markets";
+import { getMarket, formatPool, timeRemaining, loadMarketsWithSource, mapBackendMarket, mapCoreMarket, type Market } from "@/lib/markets";
 import { outcomeColor, winningLabel } from "@/lib/types";
 import TradePanel from "./TradePanel";
 import PositionCard from "@/components/PositionCard";
@@ -44,17 +44,48 @@ export default async function MarketPage({ params }: Props) {
       // Backend unavailable — fall through to chain fallback
     }
 
-  // 2. If still not found, try loading all live markets and find by id
+  // 2. Direct read from the deployed Soroban contract (Stellar markets)
   if (!market) {
     try {
-      const { markets: liveMarkets } = await loadMarketsWithSource();
-      market = liveMarkets.find((m) => m.id === id);
+      const { StellarMarketClient } = await import("@predict-me/core");
+      const stellarClient = new StellarMarketClient({
+        contractId:
+          process.env.NEXT_PUBLIC_STELLAR_CONTRACT_ID ??
+          process.env.NEXT_PUBLIC_MARKET_CONTRACT_ID ??
+          "",
+        rpcUrl:
+          process.env.NEXT_PUBLIC_STELLAR_RPC_URL ??
+          process.env.NEXT_PUBLIC_SOROBAN_RPC_URL ??
+          "https://soroban-testnet.stellar.org",
+        networkPassphrase:
+          process.env.NEXT_PUBLIC_STELLAR_NETWORK_PASSPHRASE ??
+          "Test SDF Network ; September 2015",
+        tokenId: process.env.NEXT_PUBLIC_STELLAR_TOKEN_ID ?? "",
+      });
+      const onChain = await stellarClient.getMarket(id);
+      if (onChain) {
+        market = mapCoreMarket(onChain, "stellar");
+      }
+    } catch {
+      // Stellar RPC unavailable — fall through
+    }
+  }
+
+  // 3. If still not found, try loading all live markets and find by id
+  if (!market) {
+    try {
+      const [{ markets: evmMarkets }, { markets: stellarMarkets }] = await Promise.all([
+        loadMarketsWithSource("avalanche"),
+        loadMarketsWithSource("stellar"),
+      ]);
+      market =
+        evmMarkets.find((m) => m.id === id) ?? stellarMarkets.find((m) => m.id === id);
     } catch {
       // Nothing we can do
     }
   }
 
-  // 3. Fall back to mock data as last resort
+  // 4. Fall back to mock data as last resort
   if (!market) {
     market = getMarket(id);
   }

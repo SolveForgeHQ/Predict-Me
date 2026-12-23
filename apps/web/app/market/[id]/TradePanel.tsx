@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Market } from "@/lib/markets";
 import { outcomeColor } from "@/lib/types";
 import { useWallet } from "@/context/WalletContext";
@@ -8,6 +8,7 @@ import { useToast } from "@/context/ToastContext";
 import { useChain, getFriendbotUrl } from "@/context/ChainContext";
 import StatusBanner from "@/components/StatusBanner";
 import { parseTransactionError } from "@/lib/errors";
+import { parseStroops, formatStroops } from "@predict-me/core";
 import { Wallet, Loader2 } from "lucide-react";
 
 interface Props {
@@ -31,8 +32,34 @@ export default function TradePanel({ market }: Props) {
   const [pendingStep, setPendingStep] = useState<PendingStep | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [minStakeStroops, setMinStakeStroops] = useState<bigint | null>(null);
+
+  // Read the contract's minimum stake (Stellar — enforced on-chain by buy_shares).
+  useEffect(() => {
+    if (chain !== "stellar") {
+      setMinStakeStroops(null);
+      return;
+    }
+    let cancelled = false;
+    const anyClient = client as unknown as { getMinStake?: () => Promise<bigint | null> };
+    if (typeof anyClient.getMinStake !== "function") return;
+    anyClient
+      .getMinStake()
+      .then((min) => {
+        if (!cancelled) setMinStakeStroops(min ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setMinStakeStroops(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chain, client]);
 
   const currency = chainMetadata.currency;
+  const minStakeLabel =
+    minStakeStroops !== null ? `${formatStroops(minStakeStroops)} ${currency}` : null;
+
   const isPending = pendingStep !== null;
   const selectedLabel = outcomes[selectedIndex] ?? `Outcome ${selectedIndex + 1}`;
   const selectedColor = outcomeColor(selectedIndex);
@@ -60,6 +87,22 @@ export default function TradePanel({ market }: Props) {
     if (!amountNum || amountNum <= 0) {
       setErrorMsg(`Please enter a valid ${currency} amount greater than 0.`);
       return;
+    }
+
+    // Minimum stake enforced by the Soroban contract — fail fast with a clear message.
+    if (chain === "stellar" && minStakeStroops !== null) {
+      try {
+        const stroops = parseStroops(amount);
+        if (stroops < minStakeStroops) {
+          setErrorMsg(
+            `Stake is below the contract minimum of ${formatStroops(minStakeStroops)} ${currency}.`
+          );
+          return;
+        }
+      } catch (parseErr) {
+        setErrorMsg(parseErr instanceof Error ? parseErr.message : "Invalid amount.");
+        return;
+      }
     }
 
     setErrorMsg("");
@@ -164,6 +207,11 @@ export default function TradePanel({ market }: Props) {
               style={{ color: "#F2F4F7" }}
             />
           </div>
+          {minStakeLabel && (
+            <p className="text-[11px] mt-1.5" style={{ color: "#8B93A7" }}>
+              Minimum stake: <span style={{ color: "#F2F4F7", fontWeight: 600 }}>{minStakeLabel}</span>
+            </p>
+          )}
         </div>
 
         {/* Estimate */}

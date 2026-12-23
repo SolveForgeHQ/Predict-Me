@@ -60,7 +60,7 @@ export default function MarketFeed() {
 
   return (
     <>
-      {source === "chain" && <StatusBanner variant="backend_offline" />}
+      {source === "chain" && chain !== "stellar" && <StatusBanner variant="backend_offline" />}
 
       {/* Section header */}
       <div className="flex items-center gap-3 mb-4">

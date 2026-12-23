@@ -8,7 +8,7 @@ import { useToast } from "@/context/ToastContext";
 import { useChain } from "@/context/ChainContext";
 import StatusBanner from "@/components/StatusBanner";
 import { parseTransactionError } from "@/lib/errors";
-import { Loader2, Gift, RefreshCw } from "lucide-react";
+import { Loader2, Gift, RefreshCw, Undo2, XCircle } from "lucide-react";
 
 interface Props {
   market: Market;
@@ -32,15 +32,59 @@ export default function PositionCard({ market }: Props) {
   const [pendingStep, setPendingStep] = useState<PendingStep | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
   const [txHash, setTxHash] = useState("");
+  const [isRefunding, setIsRefunding] = useState(false);
+  const [isCancelingUnresolved, setIsCancelingUnresolved] = useState(false);
+  const [gracePeriodSec, setGracePeriodSec] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  const isPending = pendingStep !== null;
+  const isPending = pendingStep !== null || isRefunding || isCancelingUnresolved;
+
+  // Tick once a minute so grace-period UI flips without a manual refresh.
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  // Read the contract's grace period (Stellar) for the cancel-unresolved window.
+  useEffect(() => {
+    if (chain !== "stellar") {
+      setGracePeriodSec(null);
+      return;
+    }
+    let cancelled = false;
+    const anyClient = client as unknown as { getGracePeriod?: () => Promise<number | null> };
+    if (typeof anyClient.getGracePeriod !== "function") return;
+    anyClient
+      .getGracePeriod()
+      .then((g) => {
+        if (!cancelled) setGracePeriodSec(g ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setGracePeriodSec(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chain, client]);
 
   const resolvedIndex =
     onChainMarket?.outcomeIndex ??
     market.resolvedOutcomeIndex ??
     (market.status === "resolved_yes" ? 0 : market.status === "resolved_no" ? 1 : undefined);
+  const isCancelled =
+    market.status === "cancelled" || onChainMarket?.status === "cancelled";
   const isResolved =
-    market.status !== "open" || onChainMarket?.status === "resolved";
+    !isCancelled && (market.status !== "open" || onChainMarket?.status === "resolved");
+  const hasStake = balances.some((b) => b > 0);
+  const endsAtMs = new Date(market.endsAt).getTime();
+  const isPastClose = nowMs >= endsAtMs;
+  const graceDeadlineMs =
+    gracePeriodSec !== null ? endsAtMs + gracePeriodSec * 1000 : null;
+  const canCancelUnresolved =
+    chain === "stellar" &&
+    market.status === "open" &&
+    graceDeadlineMs !== null &&
+    nowMs > graceDeadlineMs;
   const winnerLabel = isResolved
     ? (resolvedIndex !== undefined && outcomes[resolvedIndex]) ||
       winningLabel(market) ||
@@ -143,6 +187,71 @@ export default function PositionCard({ market }: Props) {
     }
   };
 
+  // ── Refund stake on a cancelled market ──────────────────────
+  const handleRefund = async () => {
+    if (!connected || !publicKey || !isCancelled || !hasStake || isPending) return;
+
+    setErrorMsg("");
+    setTxHash("");
+    setIsRefunding(true);
+
+    try {
+      const anyClient = client as unknown as {
+        refund?: (marketId: string, callerAddress?: string) => Promise<{ txHash: string; data?: number }>;
+      };
+      if (typeof anyClient.refund !== "function") {
+        setErrorMsg("Refunds are not available on this chain.");
+        return;
+      }
+
+      const result = await anyClient.refund(market.id, publicKey);
+      setTxHash(result.txHash);
+      const refundText =
+        result.data && result.data > 0
+          ? `${result.data} ${chainMetadata.currency}`
+          : "your stake";
+      toast.success("Refund Claimed!", `Successfully refunded ${refundText} on ${chainMetadata.name}.`);
+      await loadPositionAndMarket();
+    } catch (err) {
+      const message = parseTransactionError(err, { chain, currency: chainMetadata.currency, action: "claim" });
+      setErrorMsg(message);
+      toast.error("Refund Failed", message);
+    } finally {
+      setIsRefunding(false);
+    }
+  };
+
+  // ── Cancel an unresolved market after close + grace ──────────
+  const handleCancelUnresolved = async () => {
+    if (!connected || !publicKey || !canCancelUnresolved || isPending) return;
+
+    setErrorMsg("");
+    setTxHash("");
+    setIsCancelingUnresolved(true);
+
+    try {
+      const anyClient = client as unknown as {
+        cancelUnresolved?: (marketId: string, callerAddress?: string) => Promise<{ txHash: string }>;
+      };
+      if (typeof anyClient.cancelUnresolved !== "function") {
+        setErrorMsg("Cancel-unresolved is not available on this chain.");
+        return;
+      }
+
+      const result = await anyClient.cancelUnresolved(market.id, publicKey);
+      setTxHash(result.txHash);
+      toast.success("Market Cancelled!", `The unresolved market was cancelled on ${chainMetadata.name}. Stakers can now claim refunds.`);
+      setOnChainMarket({ status: "cancelled" });
+      await loadPositionAndMarket();
+    } catch (err) {
+      const message = parseTransactionError(err, { chain, currency: chainMetadata.currency, action: "resolve" });
+      setErrorMsg(message);
+      toast.error("Cancel Failed", message);
+    } finally {
+      setIsCancelingUnresolved(false);
+    }
+  };
+
   return (
     <div
       className="rounded-2xl p-5"
@@ -234,6 +343,51 @@ export default function PositionCard({ market }: Props) {
         </div>
       )}
 
+      {/* Refund stake on a cancelled market */}
+      {connected && isCancelled && hasStake && (
+        <div className="pt-3" style={{ borderTop: "1px solid #1E2435" }}>
+          <div className="flex items-center justify-between mb-3 text-xs">
+            <span style={{ color: "#8B93A7" }}>Refundable stake:</span>
+            <span className="font-bold" style={{ color: "#F59E0B" }}>
+              {balances.reduce((a, b) => a + b, 0)} shares
+            </span>
+          </div>
+          <button
+            onClick={handleRefund}
+            disabled={isPending}
+            className="w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-lg disabled:opacity-50"
+            style={{ backgroundColor: "#F59E0B", color: "#0B0E14", boxShadow: "0 0 24px rgba(245,158,11,0.3)" }}
+          >
+            {isRefunding ? (
+              <><Loader2 size={15} className="animate-spin" />Refunding…</>
+            ) : (
+              <><Undo2 size={16} strokeWidth={2.2} />Refund Stake</>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Cancel unresolved market — anyone, after close time + grace period */}
+      {connected && canCancelUnresolved && (
+        <div className="pt-3" style={{ borderTop: "1px solid #1E2435" }}>
+          <p className="text-[11px] mb-2 leading-relaxed" style={{ color: "#8B93A7" }}>
+            This market is past its close time and resolution grace period. Anyone can cancel it to unlock refunds.
+          </p>
+          <button
+            onClick={handleCancelUnresolved}
+            disabled={isPending}
+            className="w-full py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+            style={{ backgroundColor: "#1E2435", color: "#F59E0B", border: "1px solid rgba(245,158,11,0.35)" }}
+          >
+            {isCancelingUnresolved ? (
+              <><Loader2 size={15} className="animate-spin" />Cancelling…</>
+            ) : (
+              <><XCircle size={15} strokeWidth={2.2} />Cancel unresolved market</>
+            )}
+          </button>
+        </div>
+      )}
+
       {isPending && (
         <div className="mt-3">
           <StatusBanner variant="pending" stepLabel={getStepLabel(pendingStep!)} />
@@ -255,7 +409,10 @@ export default function PositionCard({ market }: Props) {
       {connected && isResolved && !hasWinningPosition && !txHash && (
         <p className="text-xs text-center text-[#8B93A7]">No winning shares to claim for this market.</p>
       )}
-      {connected && !isResolved && (
+      {connected && isCancelled && !hasStake && (
+        <p className="text-xs text-center text-[#8B93A7]">You hold no stake in this cancelled market.</p>
+      )}
+      {connected && !isResolved && !isCancelled && (
         <p className="text-xs text-center text-[#8B93A7]">Live on-chain balance. Winnings can be claimed after resolution.</p>
       )}
     </div>

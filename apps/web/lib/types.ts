@@ -4,7 +4,7 @@
 
 // ----- Market ----------------------------------------------------------------
 
-export type MarketStatus = "open" | "resolved" | "resolved_yes" | "resolved_no";
+export type MarketStatus = "open" | "closed" | "resolved" | "resolved_yes" | "resolved_no" | "cancelled";
 
 export interface Market {
   /** Unique identifier — on-chain this will be a u32 market_id */
@@ -32,6 +32,8 @@ export interface Market {
   resolvedOutcomeIndex?: number;
   /** Display tag used for colour-coding cards */
   category: string;
+  /** Human-readable criteria describing how the market resolves */
+  resolutionCriteria?: string;
 }
 
 // ----- Position --------------------------------------------------------------

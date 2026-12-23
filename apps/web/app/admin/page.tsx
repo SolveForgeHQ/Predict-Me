@@ -75,21 +75,25 @@ export default function AdminPage() {
   const [resolveError, setResolveError]     = useState<{ marketId: string; message: string } | null>(null);
   const [resolveSuccess, setResolveSuccess] = useState<{ marketId: string; txHash: string; outcomeIndex: number; outcomeLabel: string } | null>(null);
 
-  // On-chain owner state for EVM chains (Avalanche & Sonic)
+  // On-chain admin/owner state — read from the contract for every chain
   const [onChainOwner, setOnChainOwner] = useState<string | null>(null);
   const [isLoadingOwner, setIsLoadingOwner] = useState(false);
 
   const isAvalanche = chain === "avalanche";
   const isSonic = chain === "sonic";
+  const isStellar = chain === "stellar";
   const isEvm = isAvalanche || isSonic;
-  const requiresResolutionCriteria = isSonic || chain === "stellar";
+  const requiresResolutionCriteria = isSonic || isStellar;
+  const canCancelMarket = isSonic || isStellar;
 
-  // Query contract owner when on an EVM chain (both Avalanche and Sonic have getOwner)
+  // Query the contract admin/owner (Avalanche & Sonic via getOwner, Stellar via getAdmin/getOwner).
+  // Stellar gating compares the connected Freighter address to get_admin() — no hardcoded address.
   useEffect(() => {
     let cancelled = false;
-    if (isEvm && client.getOwner) {
+    const getOwner = (client as { getOwner?: () => Promise<string | null> }).getOwner;
+    if (typeof getOwner === "function") {
       setIsLoadingOwner(true);
-      client.getOwner()
+      getOwner.call(client)
         .then((owner) => {
           if (!cancelled) setOnChainOwner(owner);
         })
@@ -107,33 +111,29 @@ export default function AdminPage() {
     return () => {
       cancelled = true;
     };
-  }, [isEvm, client]);
+  }, [chain, client]);
 
-  // Environment fallback addresses
+  // Optional env fallbacks only — never a hardcoded address.
   const configuredEvmAdmin =
     process.env.NEXT_PUBLIC_AVALANCHE_ADMIN_ADDRESS ??
     process.env.NEXT_PUBLIC_SONIC_ADMIN_ADDRESS ??
-    process.env.NEXT_PUBLIC_ADMIN_ADDRESS;
+    process.env.NEXT_PUBLIC_ADMIN_ADDRESS ??
+    null;
   const configuredStellarAdmin =
     process.env.NEXT_PUBLIC_STELLAR_ADMIN_ADDRESS ??
     process.env.NEXT_PUBLIC_ADMIN_ADDRESS ??
-    "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
+    null;
 
-  const expectedOwner = isEvm
-    ? (onChainOwner ?? configuredEvmAdmin ?? null)
-    : configuredStellarAdmin;
+  const expectedOwner =
+    onChainOwner ??
+    (isEvm ? configuredEvmAdmin : configuredStellarAdmin) ??
+    null;
 
   const isAdmin = Boolean(
     connected &&
     publicKey &&
-    (
-      isEvm
-        ? (
-            (onChainOwner && publicKey.toLowerCase() === onChainOwner.toLowerCase()) ||
-            (configuredEvmAdmin && publicKey.toLowerCase() === configuredEvmAdmin.toLowerCase())
-          )
-        : (publicKey === configuredStellarAdmin)
-    )
+    expectedOwner &&
+    publicKey.toLowerCase() === expectedOwner.toLowerCase()
   );
 
   const isPending = pendingStep !== null;
@@ -312,24 +312,26 @@ export default function AdminPage() {
   const [cancelSuccess, setCancelSuccess] = useState<{ marketId: string; txHash: string } | null>(null);
 
   const handleCancel = async (marketId: string) => {
-    if (!isSonic || isWrongNetwork) {
+    if (!canCancelMarket || isWrongNetwork) {
       if (isWrongNetwork) await switchNetwork();
       return;
     }
 
-    const sonicClient = client as any;
-    if (typeof sonicClient.cancelMarket !== "function") return;
+    const chainClient = client as unknown as {
+      cancelMarket?: (marketId: string, callerAddress?: string) => Promise<{ txHash: string }>;
+    };
+    if (typeof chainClient.cancelMarket !== "function") return;
 
     setCancelError(null);
     setCancelSuccess(null);
     setCancelingId(marketId);
 
     try {
-      const result = await sonicClient.cancelMarket(marketId);
+      const result = await chainClient.cancelMarket(marketId, publicKey ?? undefined);
       setCancelSuccess({ marketId, txHash: result.txHash });
       toast.success("Market Cancelled!", `Market ${marketId} cancelled on ${chainMetadata.name}.`);
       setMarkets((prev) =>
-        prev.map((m) => (m.id === marketId ? { ...m, status: "resolved" as any } : m))
+        prev.map((m) => (m.id === marketId ? { ...m, status: "cancelled" as any } : m))
       );
     } catch (err) {
       const message = parseTransactionError(err, { chain, currency: chainMetadata.currency, action: "resolve" });
@@ -799,6 +801,8 @@ export default function AdminPage() {
                       >
                         {market.status === "open"
                           ? "OPEN"
+                          : market.status === "cancelled"
+                          ? "CANCELLED"
                           : market.resolvedOutcomeIndex !== undefined && market.outcomes[market.resolvedOutcomeIndex]
                           ? `${market.outcomes[market.resolvedOutcomeIndex]} (RESOLVED)`
                           : market.status === "resolved_yes"
@@ -851,8 +855,8 @@ export default function AdminPage() {
                           </button>
                         );
                       })}
-                      {/* Sonic: Cancel market button */}
-                      {isSonic && (
+                      {/* Sonic & Stellar: Cancel market button */}
+                      {canCancelMarket && (
                         <button
                           onClick={() => handleCancel(market.id)}
                           disabled={isResolving || isPending || cancelingId === market.id}
