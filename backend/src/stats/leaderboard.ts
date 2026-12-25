@@ -26,6 +26,29 @@ export const CHAIN_TOKEN_DECIMALS: Record<string, number> = {
   stellar: 7,
 };
 
+/** Human token symbol per chain (XLM uses 7-decimal stroops). */
+export const CHAIN_TOKEN_SYMBOL: Record<string, string> = {
+  sonic: 'USDC',
+  avalanche: 'AVAX',
+  stellar: 'XLM',
+};
+
+/** Explorer base URL per chain — tx links are `${base}/tx/<hash>`. */
+export const CHAIN_EXPLORER_URL: Record<string, string> = {
+  sonic: 'https://testnet.sonicscan.io',
+  avalanche: 'https://testnet.snowtrace.io',
+  stellar: 'https://stellar.expert/explorer/testnet',
+};
+
+/**
+ * Wallet normalization is chain-aware:
+ * EVM addresses are case-insensitive (lowercased), Stellar G... StrKey
+ * addresses are CASE-SENSITIVE and must never be lowercased.
+ */
+export function normalizeWallet(address: string, caseSensitive: boolean): string {
+  return caseSensitive ? address : address.toLowerCase();
+}
+
 export interface ChainEventInput {
   chain: string;
   txHash: string;
@@ -82,6 +105,8 @@ export interface LeaderboardOptions {
   season?: string;
   /** Minimum resolved markets required to appear on the profit leaderboard (default 5) */
   minResolvedMarkets?: number;
+  /** Stellar addresses are case-sensitive — skip lowercasing when true. */
+  caseSensitiveWallets?: boolean;
 }
 
 export interface SeasonWindow {
@@ -157,6 +182,7 @@ export function computeLeaderboard(
 ): LeaderboardEntry[] {
   const minResolvedMarkets = options.minResolvedMarkets ?? MIN_RESOLVED_MARKETS;
   const targetSeason = options.season ?? 'all';
+  const caseSensitive = options.caseSensitiveWallets ?? false;
 
   // ── 1. Group events by market composite key (chain:marketId) ───────────────
   const marketsMap = new Map<
@@ -176,7 +202,7 @@ export function computeLeaderboard(
 
   for (const ev of events) {
     if (ev.wallet) {
-      const normalizedWallet = ev.wallet.toLowerCase();
+      const normalizedWallet = normalizeWallet(ev.wallet, caseSensitive);
       const currentFirst = walletFirstActivity.get(normalizedWallet);
       if (currentFirst === undefined || ev.blockTime < currentFirst) {
         walletFirstActivity.set(normalizedWallet, ev.blockTime);
@@ -254,7 +280,7 @@ export function computeLeaderboard(
     const claimsByWallet = new Set<string>();
     for (const c of m.claimedEvents) {
       if (c.wallet) {
-        claimsByWallet.add(c.wallet.toLowerCase());
+        claimsByWallet.add(normalizeWallet(c.wallet, caseSensitive));
       }
     }
 
@@ -284,7 +310,7 @@ export function computeLeaderboard(
 
     for (const sb of market.sharesBought) {
       if (!sb.wallet) continue;
-      const w = sb.wallet.toLowerCase();
+      const w = normalizeWallet(sb.wallet, caseSensitive);
       const amt = BigInt(sb.amount ?? '0');
       let entry = walletMarketStakes.get(w);
       if (!entry) {
@@ -410,16 +436,18 @@ export function computeWalletStats(
   options: LeaderboardOptions = {}
 ): WalletStatsResult {
   const minResolvedMarkets = options.minResolvedMarkets ?? MIN_RESOLVED_MARKETS;
-  const normalizedTarget = targetWallet.toLowerCase();
+  const caseSensitive = options.caseSensitiveWallets ?? false;
+  const normalizedTarget = normalizeWallet(targetWallet, caseSensitive);
 
   // 1. Compute official ranked leaderboard
   const officialLeaderboard = computeLeaderboard(events, {
     ...options,
     minResolvedMarkets,
+    caseSensitiveWallets: caseSensitive,
   });
 
   const rankedEntry = officialLeaderboard.find(
-    (e) => e.wallet.toLowerCase() === normalizedTarget
+    (e) => normalizeWallet(e.wallet, caseSensitive) === normalizedTarget
   );
 
   if (rankedEntry) {
@@ -440,10 +468,11 @@ export function computeWalletStats(
   const unrankedLeaderboard = computeLeaderboard(events, {
     ...options,
     minResolvedMarkets: 1,
+    caseSensitiveWallets: caseSensitive,
   });
 
   const participantEntry = unrankedLeaderboard.find(
-    (e) => e.wallet.toLowerCase() === normalizedTarget
+    (e) => normalizeWallet(e.wallet, caseSensitive) === normalizedTarget
   );
 
   if (participantEntry) {
