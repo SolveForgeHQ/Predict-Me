@@ -13,7 +13,7 @@
 
 import { Hono } from 'hono';
 import { isSupportedChain, isValidWalletAddress } from './leaderboard';
-import type { ChainEventInput } from '../stats/leaderboard';
+import { normalizeWallet, type ChainEventInput } from '../stats/leaderboard';
 import {
   QUEST_DEFINITIONS,
   evaluateQuestsFull,
@@ -45,7 +45,7 @@ export function clearQuestCache(): void {
 }
 
 export function invalidateQuestCache(chain: string, wallet: string): void {
-  questCache.delete(`${chain}:${wallet.toLowerCase()}`);
+  questCache.delete(`${chain}:${normalizeWallet(wallet, chain === 'stellar')}`);
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -146,7 +146,7 @@ questsRouter.get('/:wallet', async (c) => {
       400
     );
   }
-  const normalizedWallet = walletParam.toLowerCase();
+  const normalizedWallet = normalizeWallet(walletParam, chain === 'stellar');
 
   // ── 3. Cache check ───────────────────────────────────────────────────────────
   const cacheKey = `${chain}:${normalizedWallet}`;

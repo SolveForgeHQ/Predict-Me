@@ -37,16 +37,17 @@ export async function fetchWalletTouchedMarketIds(
   chain: string,
   walletParam: string,
 ): Promise<string[]> {
+  const isStellar = chain === 'stellar';
   const lower = walletParam.toLowerCase();
-  // Indexers store EVM addresses in lowercase; Stellar addresses are uppercase base32.
-  const useDualCase = lower !== walletParam;
+  // Indexers store EVM addresses in lowercase; Stellar addresses are case-sensitive uppercase StrKeys.
+  const useDualCase = !isStellar && lower !== walletParam;
   const sql = useDualCase
     ? `SELECT DISTINCT market_id FROM chain_events WHERE chain = ? AND wallet IN (?, ?)`
     : `SELECT DISTINCT market_id FROM chain_events WHERE chain = ? AND wallet = ?`;
   const stmt = db.prepare(sql);
   const res = useDualCase
     ? await stmt.bind(chain, lower, walletParam).all<{ market_id: string }>()
-    : await stmt.bind(chain, lower).all<{ market_id: string }>();
+    : await stmt.bind(chain, isStellar ? walletParam : lower).all<{ market_id: string }>();
 
   const seen = new Set<string>();
   for (const row of res.results ?? []) {

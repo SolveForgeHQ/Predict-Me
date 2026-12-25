@@ -12,7 +12,7 @@
  * - Awards are INSERT OR IGNORE — idempotent, no double-award possible.
  */
 
-import { getSeasonWeekId, type ChainEventInput } from './leaderboard';
+import { getSeasonWeekId, normalizeWallet, type ChainEventInput } from './leaderboard';
 
 // ── Quest definitions (typed config, not database) ──────────────
 
@@ -102,10 +102,12 @@ export const QUEST_DEFINITIONS: QuestDefinition[] = [
  * Minimum qualifying stake per chain, in token base units (BigInt, never float).
  * - Avalanche: 0.01 AVAX = 10^16 wei (18 decimals)
  * - Sonic:    0.1  USDC = 10^5 base units (6 decimals)
+ * - Stellar:  1    XLM  = 10^7 stroops (7 decimals)
  */
 export const MIN_QUEST_STAKE: Record<string, bigint> = {
   avalanche: 10_000_000_000_000_000n, // 0.01 AVAX
   sonic: 100_000n,                     // 0.1 USDC
+  stellar: 10_000_000n,                // 1 XLM
 };
 
 /** Dust-stake multiplier of the minimum, used in tests to construct qualifying/dust bets. */
@@ -156,7 +158,11 @@ export function evaluateQuests(
   chain: string,
   nowSec: number = Math.floor(Date.now() / 1000)
 ): Record<QuestId, { current: number; target: number }> {
-  const w = wallet.toLowerCase();
+  // Stellar addresses are case-sensitive — never lowercase them.
+  const caseSensitive = chain === 'stellar';
+  const w = caseSensitive ? wallet : wallet.toLowerCase();
+  const walletMatches = (addr: string) =>
+    caseSensitive ? addr === w : addr.toLowerCase() === w;
   const minStake = minStakeFor(chain);
   const currentWeek = getSeasonWeekId(nowSec);
 
@@ -219,14 +225,14 @@ export function evaluateQuests(
         m.totalPool += amt;
         const oi = String(ev.outcomeIndex ?? '0');
         m.poolByOutcome.set(oi, (m.poolByOutcome.get(oi) ?? 0n) + amt);
-        if (ev.wallet && ev.wallet.toLowerCase() === w) {
+        if (ev.wallet && walletMatches(ev.wallet)) {
           m.walletStakeByOutcome.set(oi, (m.walletStakeByOutcome.get(oi) ?? 0n) + amt);
           m.walletTotalStake += amt;
         }
         break;
       }
       case 'WinningsClaimed': {
-        if (ev.wallet && ev.wallet.toLowerCase() === w) {
+        if (ev.wallet && walletMatches(ev.wallet)) {
           walletClaims.add(key);
           claimedAny = true;
         }
@@ -260,7 +266,7 @@ export function evaluateQuests(
 
   for (const ev of events) {
     if (ev.eventName !== 'SharesBought') continue;
-    if (!ev.wallet || ev.wallet.toLowerCase() !== w) continue;
+    if (!ev.wallet || !walletMatches(ev.wallet)) continue;
     const amt = BigInt(ev.amount ?? '0');
     if (amt < minStake) continue; // dust — ignore
 
@@ -353,14 +359,15 @@ export function evaluateQuestsFull(
   nowSec: number = Math.floor(Date.now() / 1000)
 ): Record<QuestId, { current: number; target: number }> {
   const base = evaluateQuests(events, wallet, chain, nowSec);
-  const w = wallet.toLowerCase();
+  const caseSensitive = chain === 'stellar';
+  const w = normalizeWallet(wallet, caseSensitive);
   const minStake = minStakeFor(chain);
 
   // multi_outcome: markets with ≥3 outcomes where wallet placed a qualifying bet
   const multiOutcomeMarkets = new Set<string>();
   for (const ev of events) {
     if (ev.eventName !== 'SharesBought') continue;
-    if (!ev.wallet || ev.wallet.toLowerCase() !== w) continue;
+    if (!ev.wallet || normalizeWallet(ev.wallet, caseSensitive) !== w) continue;
     const amt = BigInt(ev.amount ?? '0');
     if (amt < minStake) continue;
     const meta = marketMeta.get(ev.marketId);
@@ -394,13 +401,14 @@ export async function fetchWalletAwards(
   wallet: string,
   chain: string
 ): Promise<QuestAwardRow[]> {
+  const normalized = normalizeWallet(wallet, chain === 'stellar');
   const result = await db
     .prepare(
       `SELECT id, wallet, chain, quest_id, period_key, points, awarded_at
        FROM quest_awards
        WHERE wallet = ? AND chain = ?`
     )
-    .bind(wallet.toLowerCase(), chain)
+    .bind(normalized, chain)
     .all<QuestAwardRow>();
   return result.results ?? [];
 }
@@ -418,12 +426,13 @@ export async function insertAward(
   points: number,
   nowSec: number
 ): Promise<boolean> {
+  const normalized = normalizeWallet(wallet, chain === 'stellar');
   const result = await db
     .prepare(
       `INSERT OR IGNORE INTO quest_awards (wallet, chain, quest_id, period_key, points, awarded_at)
        VALUES (?, ?, ?, ?, ?, ?)`
     )
-    .bind(wallet.toLowerCase(), chain, questId, periodKey, points, nowSec)
+    .bind(normalized, chain, questId, periodKey, points, nowSec)
     .run();
   return (result.meta?.changes ?? 0) > 0;
 }

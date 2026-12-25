@@ -119,6 +119,8 @@ function parsePools(raw: unknown, divisor: number): number[] {
 interface EnvBindings {
   SOROBAN_RPC_URL?: string;
   MARKET_CONTRACT_ID?: string;
+  STELLAR_RPC_URL?: string;
+  STELLAR_CONTRACT_ID?: string;
   AVALANCHE_RPC_URL?: string;
   AVALANCHE_CONTRACT_ADDRESS?: string;
   SONIC_RPC_URL?: string;
@@ -242,9 +244,10 @@ async function fetchMarketsFromStellar(
         const state = scValToNative(entry.val.contractData().val());
         if (state) {
           const rawStatus = Number(state.status ?? 0);
-          const statusStr: 'open' | 'closed' | 'resolved' =
-            rawStatus === 0 ? 'open' : 'resolved';
-          const resolvedOutcomeIndex = rawStatus === 0 ? undefined : rawStatus - 1;
+          const statusStr: 'open' | 'closed' | 'resolved' | 'cancelled' =
+            rawStatus === 0 ? 'open' : rawStatus === 4294967295 ? 'cancelled' : 'resolved';
+          const resolvedOutcomeIndex =
+            rawStatus === 0 || rawStatus === 4294967295 ? undefined : rawStatus - 1;
 
           const outcomes = parseOutcomes((state as any).outcomes);
           let pools = parsePools((state as any).pools, 10_000_000);
@@ -269,6 +272,8 @@ async function fetchMarketsFromStellar(
             outcomes,
             pools,
             resolvedOutcomeIndex,
+            resolutionCriteria: (state as any).resolution_criteria ? String((state as any).resolution_criteria) : undefined,
+            tokenDecimals: 7,
             updatedAt: Date.now(),
           }));
         }
@@ -573,8 +578,8 @@ async function syncChainMarkets(
   let freshMarkets: CachedMarket[] = [];
 
   if (chain === 'stellar') {
-    const rpcUrl = c.env?.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
-    const contractId = c.env?.MARKET_CONTRACT_ID ?? '';
+    const rpcUrl = c.env?.STELLAR_RPC_URL ?? c.env?.SOROBAN_RPC_URL ?? 'https://soroban-testnet.stellar.org';
+    const contractId = c.env?.STELLAR_CONTRACT_ID ?? c.env?.MARKET_CONTRACT_ID ?? '';
     try {
       if (contractId) {
         freshMarkets = await rpcBreakers.stellar.call(() =>

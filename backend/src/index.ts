@@ -8,6 +8,7 @@ import { profileRouter } from './routes/profile';
 import { feedRouter } from './routes/feed';
 import { runSonicIndexer } from './indexer/sonic';
 import { runAvalancheIndexer } from './indexer/avalanche';
+import { runStellarIndexer } from './indexer/stellar';
 import questsRoute from './routes/quests';
 import spinRoute from './routes/spin';
 import spinRouter from './routes/spin';
@@ -24,6 +25,11 @@ interface EnvBindings {
   AVALANCHE_RPC_URL?:         string;
   AVALANCHE_CONTRACT_ADDRESS?: string;
   AVALANCHE_START_BLOCK?:     string;
+  STELLAR_RPC_URL?:           string;
+  SOROBAN_RPC_URL?:           string;
+  STELLAR_CONTRACT_ID?:       string;
+  MARKET_CONTRACT_ID?:        string;
+  STELLAR_START_LEDGER?:      string;
 }
 
 const app = new Hono<{ Bindings: EnvBindings }>();
@@ -149,31 +155,41 @@ app.route('/spin', spinRouter);
 // Triggered every minute via the schedule in wrangler.toml.
 // Also callable directly from tests via `scheduled(event, env, ctx)`.
 // Subrequest budget: Workers Free plan allows max 50 subrequests per run.
-// Split caps across chains:
-//   - Sonic: 5 ranges of 1,000 blocks = 5,000 blocks/run (~6-11 subrequests)
-//   - Avalanche: 20 ranges of 100 blocks = 2,000 blocks/run (~21-26 subrequests)
-// Total combined subrequests <= ~37, leaving safety headroom for cache and RPC calls.
+// Split caps across all 3 chains in parallel:
+//   - Sonic:     4 ranges of 1,000 blocks = 4,000 blocks/run (1 getBlockNumber + 4 getLogs + <=4 getBlock = ~9 subrequests)
+//   - Avalanche: 15 ranges of 100 blocks  = 1,500 blocks/run (1 getBlockNumber + 15 getLogs + <=5 getBlock = ~21 subrequests)
+//   - Stellar:   5 pages of 50 events     = 250 events/run   (1 getHealth + <=5 getEvents = ~6 subrequests)
+// Total combined subrequests <= ~36, leaving >=14 subrequests headroom for D1 and market_cache fallbacks.
 const scheduled: ExportedHandlerScheduledHandler<EnvBindings> = async (_event, env, _ctx) => {
   if (!env.DB) {
     console.warn('[cron] D1 binding not available — skipping indexer');
     return;
   }
 
-  // Run both indexers in parallel with explicit per-run caps
-  const [sonicResult, avalancheResult] = await Promise.allSettled([
+  // Run all three indexers in parallel with explicit per-run caps
+  const [sonicResult, avalancheResult, stellarResult] = await Promise.allSettled([
     runSonicIndexer({
       DB:                     env.DB,
       SONIC_RPC_URL:          env.SONIC_RPC_URL,
       SONIC_CONTRACT_ADDRESS: env.SONIC_CONTRACT_ADDRESS,
       SONIC_START_BLOCK:      env.SONIC_START_BLOCK,
-      maxRanges:              5,
+      maxRanges:              4,
     }),
     runAvalancheIndexer({
       DB:                        env.DB,
       AVALANCHE_RPC_URL:         env.AVALANCHE_RPC_URL,
       AVALANCHE_CONTRACT_ADDRESS:env.AVALANCHE_CONTRACT_ADDRESS,
       AVALANCHE_START_BLOCK:     env.AVALANCHE_START_BLOCK,
-      maxRanges:                 20,
+      maxRanges:                 15,
+    }),
+    runStellarIndexer({
+      DB:                   env.DB,
+      STELLAR_RPC_URL:      env.STELLAR_RPC_URL,
+      SOROBAN_RPC_URL:      env.SOROBAN_RPC_URL,
+      STELLAR_CONTRACT_ID:  env.STELLAR_CONTRACT_ID,
+      MARKET_CONTRACT_ID:   env.MARKET_CONTRACT_ID,
+      STELLAR_START_LEDGER: env.STELLAR_START_LEDGER,
+      maxPages:             5,
     }),
   ]);
 
@@ -189,6 +205,13 @@ const scheduled: ExportedHandlerScheduledHandler<EnvBindings> = async (_event, e
     if (!r.skipped) console.log(`[avalanche-indexer] ranges=${r.rangesProcessed} decoded=${r.logsDecoded} inserted=${r.rowsInserted} blocks=${r.fromBlock}→${r.toBlock}`);
   } else {
     console.error('[avalanche-indexer] error:', avalancheResult.reason);
+  }
+
+  if (stellarResult.status === 'fulfilled') {
+    const r = stellarResult.value;
+    if (!r.skipped) console.log(`[stellar-indexer] pages=${r.pagesProcessed} decoded=${r.eventsDecoded} inserted=${r.rowsInserted} ledgers=${r.fromLedger}→${r.toLedger}`);
+  } else {
+    console.error('[stellar-indexer] error:', stellarResult.reason);
   }
 };
 

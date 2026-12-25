@@ -11,6 +11,7 @@
  * - Eligibility: wallet has at least one qualifying SharesBought (amount >= MIN_QUEST_STAKE[chain]).
  */
 
+import { normalizeWallet } from './leaderboard';
 import { MIN_QUEST_STAKE } from './quests';
 
 // ── Prize config ─────────────────────────────────────────────────────────────
@@ -131,7 +132,7 @@ export async function isEligible(
          AND CAST(amount AS INTEGER) >= ?
        LIMIT 1`
     )
-    .bind(chain, wallet.toLowerCase(), minStake.toString())
+    .bind(chain, normalizeWallet(wallet, chain === 'stellar'), minStake.toString())
     .first<{ '1': number }>();
 
   return row !== null;
@@ -163,7 +164,7 @@ export async function getTodaySpin(
        FROM spin_results
        WHERE wallet = ? AND chain = ? AND spin_date = ?`
     )
-    .bind(wallet.toLowerCase(), chain, spinDate)
+    .bind(normalizeWallet(wallet, chain === 'stellar'), chain, spinDate)
     .first<SpinResultRow>();
 }
 
@@ -180,13 +181,13 @@ export async function recordSpin(
   points: number,
   nowSec: number,
 ): Promise<{ row: SpinResultRow; inserted: boolean }> {
-  const lowerWallet = wallet.toLowerCase();
+  const normalizedWallet = normalizeWallet(wallet, chain === 'stellar');
   await db
     .prepare(
       `INSERT OR IGNORE INTO spin_results (wallet, chain, spin_date, points, created_at)
        VALUES (?, ?, ?, ?, ?)`
     )
-    .bind(lowerWallet, chain, spinDate, points, nowSec)
+    .bind(normalizedWallet, chain, spinDate, points, nowSec)
     .run();
 
   // Always read back — if INSERT was ignored, we get the existing row
@@ -196,7 +197,7 @@ export async function recordSpin(
        FROM spin_results
        WHERE wallet = ? AND chain = ? AND spin_date = ?`
     )
-    .bind(lowerWallet, chain, spinDate)
+    .bind(normalizedWallet, chain, spinDate)
     .first<SpinResultRow>();
 
   if (!row) throw new Error('[spin] recordSpin: row not found after INSERT OR IGNORE');
@@ -218,7 +219,7 @@ export async function fetchWalletSpinPoints(
     .prepare(
       `SELECT COALESCE(SUM(points), 0) as total FROM spin_results WHERE wallet = ? AND chain = ?`
     )
-    .bind(wallet.toLowerCase(), chain)
+    .bind(normalizeWallet(wallet, chain === 'stellar'), chain)
     .first<{ total: number }>();
   return row?.total ?? 0;
 }

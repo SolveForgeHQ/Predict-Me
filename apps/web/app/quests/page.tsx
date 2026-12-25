@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import { useWallet } from "@/context/WalletContext";
 import { useChain } from "@/context/ChainContext";
-import StellarComingSoon from "@/components/StellarComingSoon";
 import {
   fetchQuestDefinitions,
   fetchWalletQuests,
@@ -496,14 +495,10 @@ export default function QuestsPage() {
         Complete on-chain actions to earn status points.
       </p>
 
-      {/* Error / Coming soon for Stellar */}
+      {/* Error */}
       {error && !loading && (
         <div className="mb-5">
-          {chain === "stellar" ? (
-            <StellarComingSoon feature="Quests" />
-          ) : (
-            <ErrorState message={error} onRetry={handleRetry} />
-          )}
+          <ErrorState message={error} onRetry={handleRetry} />
         </div>
       )}
 

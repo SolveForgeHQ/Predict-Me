@@ -6,6 +6,7 @@ import {
   getSeasonWindow,
   MIN_RESOLVED_MARKETS,
   CHAIN_TOKEN_DECIMALS,
+  normalizeWallet,
   type ChainEventInput,
   type SeasonWindow,
 } from '../stats/leaderboard';
@@ -146,6 +147,7 @@ leaderboardRouter.get('/', async (c) => {
   const fullLeaderboard = computeLeaderboard(events, {
     season: resolvedSeason,
     minResolvedMarkets,
+    caseSensitiveWallets: chain === 'stellar',
   });
 
   const total = fullLeaderboard.length;
@@ -234,7 +236,8 @@ statsRouter.get('/:wallet', async (c) => {
   }
 
   // Check 60-second in-memory cache
-  const normalizedWallet = walletParam.toLowerCase();
+  const caseSensitive = chain === 'stellar';
+  const normalizedWallet = normalizeWallet(walletParam, caseSensitive);
   const cacheKey = `${chain}:${resolvedSeason}:${minResolvedMarkets}:${normalizedWallet}`;
   const now = Date.now();
   const cached = statsCache.get(cacheKey, now);
@@ -248,6 +251,7 @@ statsRouter.get('/:wallet', async (c) => {
   const stats = computeWalletStats(events, walletParam, {
     season: resolvedSeason,
     minResolvedMarkets,
+    caseSensitiveWallets: caseSensitive,
   });
   const tokenDecimals = CHAIN_TOKEN_DECIMALS[chain] ?? 18;
 

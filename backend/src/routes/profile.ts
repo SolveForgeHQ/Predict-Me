@@ -23,6 +23,7 @@ import {
   computeLeaderboard,
   CHAIN_TOKEN_DECIMALS,
   MIN_RESOLVED_MARKETS,
+  normalizeWallet,
   type ChainEventInput,
 } from '../stats/leaderboard';
 import { isSupportedChain, isValidWalletAddress } from './leaderboard';
@@ -117,7 +118,8 @@ profileRouter.get('/:wallet', async (c) => {
       400
     );
   }
-  const normalizedWallet = walletParam.toLowerCase();
+  const caseSensitive = chain === 'stellar';
+  const normalizedWallet = normalizeWallet(walletParam, caseSensitive);
 
   // ── 3. Validate pagination ────────────────────────────────────────────────
   const limitParam = c.req.query('limit');
@@ -155,7 +157,11 @@ profileRouter.get('/:wallet', async (c) => {
   const tokenDecimals = CHAIN_TOKEN_DECIMALS[chain] ?? 18;
 
   // ── 6. Compute totals (reuse existing stats engine) ────────────────────────
-  const stats = computeWalletStats(events, walletParam, { season: 'all', minResolvedMarkets: MIN_RESOLVED_MARKETS });
+  const stats = computeWalletStats(events, walletParam, {
+    season: 'all',
+    minResolvedMarkets: MIN_RESOLVED_MARKETS,
+    caseSensitiveWallets: caseSensitive,
+  });
 
   // ── 7. Build per-market history using the same rules as the stats engine ───
   // Group events by market
@@ -209,19 +215,19 @@ profileRouter.get('/:wallet', async (c) => {
           b.winningPool += amt;
         }
         // Track this wallet's stake
-        if (ev.wallet && ev.wallet.toLowerCase() === normalizedWallet) {
+        if (ev.wallet && normalizeWallet(ev.wallet, caseSensitive) === normalizedWallet) {
           b.walletTotalStake += amt;
           b.walletStakeByOutcome.set(idx, (b.walletStakeByOutcome.get(idx) ?? 0n) + amt);
           b.txHashesBought.push(ev.txHash);
         }
       }
     } else if (ev.eventName === 'WinningsClaimed') {
-      if (ev.wallet && ev.wallet.toLowerCase() === normalizedWallet) {
+      if (ev.wallet && normalizeWallet(ev.wallet, caseSensitive) === normalizedWallet) {
         b.walletClaimed = true;
         b.txHashClaimed = ev.txHash;
       }
     } else if (ev.eventName === 'Refunded') {
-      if (ev.wallet && ev.wallet.toLowerCase() === normalizedWallet) {
+      if (ev.wallet && normalizeWallet(ev.wallet, caseSensitive) === normalizedWallet) {
         b.walletClaimed = true; // reuse claimed flag for refund
         b.txHashClaimed = ev.txHash;
       }

@@ -98,7 +98,17 @@ export default function StatusBanner({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 underline opacity-85 hover:opacity-100 font-mono text-[11px] mt-1 break-all"
             >
-              <span>{explorerBaseUrl ? "View on SonicScan" : txHash.startsWith("0x") ? "View on Snowtrace (Fuji)" : "View on Stellar Expert"}</span>
+              <span>
+                {explorerBaseUrl?.includes("stellar.expert")
+                  ? "View on Stellar Expert"
+                  : explorerBaseUrl?.includes("snowtrace")
+                  ? "View on Snowtrace (Fuji)"
+                  : explorerBaseUrl
+                  ? "View on SonicScan"
+                  : txHash.startsWith("0x")
+                  ? "View on Snowtrace (Fuji)"
+                  : "View on Stellar Expert"}
+              </span>
               <ExternalLink size={10} />
             </a>
           )}

@@ -7,7 +7,11 @@ main = "src/index.ts"
 [vars]
 ENVIRONMENT = "production"
 SOROBAN_RPC_URL = "https://soroban-testnet.stellar.org"
-MARKET_CONTRACT_ID = "CCGM6LQRQNQGMUXMXHICCH73CDBYOTMV5LEJ7JWWXUBXLRFZJCPAHHXI"
+MARKET_CONTRACT_ID = "CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ"
+STELLAR_RPC_URL = "https://soroban-testnet.stellar.org"
+STELLAR_CONTRACT_ID = "CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ"
+# First ledger of the Full Orbit Stellar deployment / smoke test
+STELLAR_START_LEDGER = "6330700"
 AVALANCHE_RPC_URL = "https://api.avax-test.network/ext/bc/C/rpc"
 AVALANCHE_CONTRACT_ADDRESS = "0xb3827768d1db46eA92303f29fe1DF2eB497Eb4fa"
 # First block of the new Avalanche contract deployment

@@ -6,3 +6,8 @@ ENVIRONMENT=development
 
 # Required: shared JWT secret for local auth (minimum 32 characters)
 JWT_SECRET=dev-secret-change-me-at-least-32-chars
+
+# Stellar (Soroban) testnet indexer config
+STELLAR_RPC_URL=https://soroban-testnet.stellar.org
+STELLAR_CONTRACT_ID=CBLIN7OJYTGH2POFSUTIIQDZHCVH4NVYH4Q73KN4FXABWOR5FKYLOMNZ
+STELLAR_START_LEDGER=6330700
